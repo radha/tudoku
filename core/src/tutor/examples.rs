@@ -5,8 +5,9 @@
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
-use crate::logic::{Grid, Step, Technique};
+use crate::logic::{Grid, Role, Step, Technique};
 use crate::sudoku::{self, Board, CELLS};
+use crate::tutor::lessons::lesson;
 
 /// One line per example: `name|values|candidate masks`, where values are
 /// 81 digits (0 for empty) and the masks are 81 three-digit hex numbers,
@@ -68,6 +69,15 @@ fn parse(line: &str) -> Option<Example> {
     })
 }
 
+/// Whether `step` marks a chip for each role its lesson's legend names,
+/// and none for a role the legend leaves out: a worked example must, or
+/// its legend names something the board doesn't show.
+fn shows_every_chip(step: &Step) -> bool {
+    let roles = lesson(step.technique).roles;
+    let has = |role| step.pattern.marks.iter().any(|m| m.role == role);
+    !roles.0.is_empty() == has(Role::Key) && !roles.1.is_empty() == has(Role::Other)
+}
+
 /// The `examples.txt` line for `t` on `grid`.
 fn line(t: Technique, grid: &Grid) -> String {
     let values: String = grid
@@ -104,6 +114,7 @@ pub fn find_examples(wanted: &[Technique], seed: u64, max_puzzles: usize) -> Vec
         while let Some(next) = grid.next_step() {
             if let Some(k) = wanted.iter().position(|&t| t == next.technique)
                 && seen[k] < ENOUGH
+                && shows_every_chip(&next)
             {
                 seen[k] += 1;
                 let empty = grid.values().iter().filter(|&&v| v == 0).count();
@@ -128,7 +139,35 @@ pub fn find_examples(wanted: &[Technique], seed: u64, max_puzzles: usize) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::logic::Grid;
+    use crate::logic::testing::staged;
+    use crate::logic::{Grid, Role};
+    use crate::sudoku::idx;
+
+    #[test]
+    fn an_example_must_draw_every_chip_its_legend_names() {
+        // A 3D Medusa wrap marks only the colour that stays; a trap marks
+        // both, as its legend's two colours say.
+        let wrap = staged(&[
+            (idx(0, 0), &[1, 2]),
+            (idx(0, 4), &[2, 7]),
+            (idx(4, 4), &[1, 5, 7]),
+            (idx(4, 0), &[1, 6, 8]),
+        ]);
+        let trap = staged(&[(idx(0, 0), &[1, 2]), (idx(0, 4), &[1, 2, 9])]);
+        assert!(!shows_every_chip(&wrap.find(Technique::Medusa).unwrap()));
+        assert!(shows_every_chip(&trap.find(Technique::Medusa).unwrap()));
+    }
+
+    #[test]
+    fn found_examples_draw_every_legend_chip() {
+        let lines = find_examples(&[Technique::Medusa], 7, 3000);
+        let [line] = &lines[..] else {
+            panic!("expected one line, got {lines:?}")
+        };
+        let e = parse(line).expect("the line parses");
+        let has = |role| e.step.pattern.marks.iter().any(|m| m.role == role);
+        assert!(has(Role::Key) && has(Role::Other), "{line}");
+    }
 
     #[test]
     fn every_technique_has_a_worked_example() {

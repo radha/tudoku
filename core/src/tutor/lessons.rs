@@ -552,6 +552,23 @@ pub fn lesson(t: Technique) -> Lesson {
             ],
             roles: ("ends", "chain"),
         },
+        Medusa => Lesson {
+            setup: &[
+                "A candidate is one digit in one cell where it fits. It is true if the cell turns out to be that digit, and false if not.",
+                "Two kinds of strong link join candidates: a digit in two partner cells, as in Simple Colouring, and the only two digits that fit a cell. Of two candidates joined this way, exactly one is true.",
+                "Strong links join candidates up into a cluster, as partners did in Simple Colouring, but now a cluster can pass from one digit to another inside a cell. Find a cluster on two or more digits.",
+            ],
+            logic: &[
+                "Colour the cluster as in Simple Colouring: one candidate colour A, the candidates joined to it colour B, the ones joined to those colour A, and so on.",
+                "Either every colour A candidate is true and every colour B candidate false, or the other way round.",
+            ],
+            result: &[
+                "A candidate outside the cluster sees a colour when its own cell holds a candidate of that colour, or when it sees a cell where its digit has that colour.",
+                "A candidate that sees both colours can't be true, because one of the two colours is true, and the true candidate either fills its cell or is its digit in a cell it sees. Remove it.",
+                "Also look for one colour twice in a cell, or one digit with the same colour in two cells that see each other. That colour can't be true, or a cell would hold two digits or a row, column or box would hold the digit twice, so remove every candidate of that colour.",
+            ],
+            roles: ("colour A", "colour B"),
+        },
         XYChain => Lesson {
             setup: &[
                 "Find a chain of cells that each fit only two digits, where each cell sees the next.",
@@ -701,6 +718,7 @@ pub fn gist(t: Technique) -> &'static str {
         FinnedJellyfish => "a Jellyfish on four rows or columns, plus fins in one box",
         XChain => "one digit's strong and weak links, chained",
         GroupedXChain => "an X-Chain whose links may also join groups of cells",
+        Medusa => "Simple Colouring across a cell's two digits as well",
         XYChain => "a chain of cells that each fit only two digits",
         Aic => "strong and weak links across cells and digits",
         AlsXz => "two ALSs joined by a link digit",
