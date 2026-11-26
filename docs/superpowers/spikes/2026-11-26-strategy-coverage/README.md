@@ -15,6 +15,7 @@ tudoku's 39 strategies plus the candidates.
     cargo run --release -- 200000 beyond     # extensions, on what still stalls
                                              # after HR + GXC + Medusa (trap+wrap)
     cargo run --release -- 200000 beyond als # just the AIC-with-ALS variants
+    cargo run --release -- 200000 built      # tudoku's own solver, after the build
 
 Results from 2026-11-26 are in `results/`:
 
@@ -23,5 +24,8 @@ Results from 2026-11-26 are in `results/`:
 - `beyond-200k.txt`: generalisations on the 3,484 puzzles still stalled.
 - `als-rules-200k.txt`: AIC with ALS under each link rule, with and without
   group nodes.
+- `built-200k.txt`: the four strategies as built, graded by tudoku's own
+  solver and checked against the solution, compared with the targets, and
+  dealing times.
 
 A full run takes about two minutes on 16 threads.

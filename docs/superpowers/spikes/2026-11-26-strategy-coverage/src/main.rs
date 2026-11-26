@@ -6,7 +6,7 @@ use rand::rngs::StdRng;
 use std::collections::{HashSet, VecDeque};
 use std::sync::OnceLock;
 use tudoku_core::deal::level_of;
-use tudoku_core::logic::{Grid, Technique};
+use tudoku_core::logic::{Effect, Grid, Technique};
 use tudoku_core::sudoku::{self, Board, CELLS, HOUSES};
 
 type Cells = u128;
@@ -1190,11 +1190,78 @@ fn beyond(n: u64) {
     }
 }
 
+/// What tudoku's own solver does with a puzzle: the techniques that
+/// fired (bit per `Technique` index), the hardest, whether it stalled, and
+/// how many steps contradicted the solution.
+#[derive(Default, Clone, Copy)]
+struct Built {
+    fired: u64,
+    hardest: usize,
+    stalled: bool,
+    wrong: u32,
+}
+
+fn built_one(i: u64) -> Built {
+    let (puzzle, solution) = puzzle(i);
+    let mut grid = Grid::new(&puzzle);
+    let mut out = Built::default();
+    while !grid.is_solved() {
+        let Some(step) = grid.next_step() else {
+            out.stalled = true;
+            return out;
+        };
+        match &step.effect {
+            Effect::Place { cell, digit } => out.wrong += u32::from(solution[*cell] != *digit),
+            Effect::Eliminate(removals) => {
+                for &(cell, mask) in removals {
+                    out.wrong += u32::from(mask & (1 << solution[cell]) != 0);
+                }
+            }
+        }
+        let t = step.technique as usize;
+        out.fired |= 1 << t;
+        out.hardest = out.hardest.max(t);
+        grid.apply(&step);
+    }
+    out
+}
+
+/// Grade the puzzles with tudoku's own `next_step` (all its strategies,
+/// including the four added on 2026-11-26), check every step against the
+/// solution, and count what the new strategies do.
+fn built(n: u64) {
+    let t0 = std::time::Instant::now();
+    let threads = 16u64;
+    let hs: Vec<_> = (0..threads)
+        .map(|t| std::thread::spawn(move || (t..n).step_by(threads as usize).map(built_one).collect::<Vec<_>>()))
+        .collect();
+    let all: Vec<Built> = hs.into_iter().flat_map(|h| h.join().unwrap()).collect();
+    let wrong: u32 = all.iter().map(|b| b.wrong).sum();
+    let stalled = all.iter().filter(|b| b.stalled).count();
+    println!(
+        "built: {n} puzzles graded by tudoku's {} strategies ({:.1}s)",
+        Technique::ALL.len(),
+        t0.elapsed().as_secs_f64()
+    );
+    println!("  steps that contradict the solution: {wrong}");
+    println!("  still stall: {stalled} ({:.2}%)", 100.0 * stalled as f64 / n as f64);
+    for t in [Technique::HiddenRectangle, Technique::GroupedXChain, Technique::Medusa, Technique::AicWithAls] {
+        let k = t as usize;
+        let fired = all.iter().filter(|b| b.fired & (1 << k) != 0).count();
+        let hardest = all.iter().filter(|b| !b.stalled && b.hardest == k).count();
+        println!("  {:<18} fires in {fired:>6} puzzles, the hardest step in {hardest:>6}", t.name());
+    }
+}
+
 fn main() {
     let n: u64 = std::env::args().nth(1).unwrap().parse().unwrap();
     let which: String = std::env::args().nth(2).unwrap_or_else(|| "all".into());
     if which == "beyond" {
         beyond(n);
+        return;
+    }
+    if which == "built" {
+        built(n);
         return;
     }
     let t0 = std::time::Instant::now();
