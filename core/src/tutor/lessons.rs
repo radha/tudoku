@@ -563,8 +563,9 @@ pub fn lesson(t: Technique) -> Lesson {
                 "Either every colour A candidate is true and every colour B candidate false, or the other way round.",
             ],
             result: &[
-                "A candidate outside the cluster sees a colour when its own cell holds a candidate of that colour, or when it sees a cell where its digit has that colour.",
-                "A candidate that sees both colours can't be true, because one of the two colours is true, and the true candidate either fills its cell or is its digit in a cell it sees. Remove it.",
+                "A candidate outside the cluster, an outside candidate, sees a colour when its own cell holds a candidate of that colour, or when it sees a cell where its digit has that colour.",
+                "Suppose colour A is true. An outside candidate that sees colour A then sees a true candidate: one in the outside candidate's own cell, which makes that cell another digit, or one of the same digit in a cell the outside candidate sees. Either way the outside candidate is false.",
+                "If colour B is true instead, the same holds for colour B. So an outside candidate that sees both colours is false either way: remove it.",
                 "Also look for one colour twice in a cell, or one digit with the same colour in two cells that see each other. That colour can't be true, or a cell would hold two digits or a row, column or box would hold the digit twice, so remove every candidate of that colour.",
             ],
             roles: ("colour A", "colour B"),
@@ -870,6 +871,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn medusa_spells_out_both_colour_cases() {
+        // The trap splits on which colour is true: each case gets its own
+        // sentence, and the step after says what they share.
+        let result = lesson(Technique::Medusa).result;
+        assert!(
+            result
+                .iter()
+                .any(|s| s.starts_with("Suppose colour A is true.")),
+            "{result:?}"
+        );
+        assert!(
+            result
+                .iter()
+                .any(|s| s.starts_with("If colour B is true instead")),
+            "{result:?}"
+        );
     }
 
     #[test]

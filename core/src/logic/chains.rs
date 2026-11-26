@@ -102,6 +102,9 @@ const AIC_WITH_ALS: Rules = Rules { als: true, ..AIC };
 struct Extra {
     cells: Cells,
     digit: u8,
+    /// For a digit of an almost locked set, the set it was made for
+    /// (indexing `Graph::sets`).
+    als: Option<usize>,
 }
 
 /// A strong link inside an almost locked set: between two of its digits,
@@ -225,7 +228,11 @@ impl<'a> Graph<'a> {
                         node(cells.trailing_zeros() as usize, d)
                     } else {
                         *index.entry((cells, d)).or_insert_with(|| {
-                            self.extras.push(Extra { cells, digit: d });
+                            self.extras.push(Extra {
+                                cells,
+                                digit: d,
+                                als: Some(i),
+                            });
                             NODES + self.extras.len() - 1
                         })
                     }
@@ -253,6 +260,45 @@ impl<'a> Graph<'a> {
             .map(|l| l.set)
     }
 
+    /// Whether a strong link that needs no almost locked set joins `u` and
+    /// `v`: one digit's only cells in a row, column or box, or a cell's
+    /// only two digits.
+    fn plain_strong(&self, u: Node, v: Node) -> bool {
+        let (cu, cv) = (self.cells(u), self.cells(v));
+        let (du, dv) = (self.digit(u), self.digit(v));
+        if du == dv {
+            self.rules.conjugates
+                && cu & cv == 0
+                && HOUSE_CELLS
+                    .iter()
+                    .any(|&h| self.spots[usize::from(du)] & h == cu | cv)
+        } else {
+            self.rules.bivalue
+                && u < NODES
+                && v < NODES
+                && cu == cv
+                && self.cands[cell_of(u)].count_ones() == 2
+        }
+    }
+
+    /// For each link of the chain `nodes`, the set it passes through: a
+    /// strong link (even place) between two digits of one set that no
+    /// plain strong link joins. A weak link, or a cell's own strong link,
+    /// never counts, even where a set's digits coincide with it.
+    fn inside(&self, nodes: &[Node]) -> Vec<Option<usize>> {
+        nodes
+            .windows(2)
+            .enumerate()
+            .map(|(i, w)| {
+                if i % 2 == 0 && !self.plain_strong(w[0], w[1]) {
+                    self.als_link(w[0], w[1])
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
     /// A node for each box-row and box-column crossing where a digit takes
     /// part in two or three cells.
     fn add_groups(&mut self) {
@@ -264,7 +310,11 @@ impl<'a> Graph<'a> {
                 for line in (r0..r0 + 3).chain((c0..c0 + 3).map(|c| N + c)) {
                     let cells = spots & in_box & HOUSE_CELLS[line];
                     if cells.count_ones() >= 2 {
-                        self.extras.push(Extra { cells, digit: d });
+                        self.extras.push(Extra {
+                            cells,
+                            digit: d,
+                            als: None,
+                        });
                     }
                 }
             }
@@ -530,9 +580,7 @@ impl<'a> Graph<'a> {
         // strong link between two of a set's digits.
         if self.rules.als
             && nodes.iter().all(|&n| n < NODES)
-            && nodes
-                .windows(2)
-                .all(|w| self.als_link(w[0], w[1]).is_none())
+            && self.inside(&nodes).iter().all(Option::is_none)
         {
             return None;
         }
@@ -778,15 +826,22 @@ impl Grid {
             marks.extend(mark(v, Role::Other));
         }
         // The set each link inside an almost locked set passes through.
-        let through: Vec<Option<usize>> = nodes
-            .windows(2)
-            .map(|w| graph.als_link(w[0], w[1]))
-            .collect();
+        let through = graph.inside(&nodes);
+        // The sets the chain's ALS digits come from, each named once.
+        let mut named: Vec<usize> = Vec::new();
+        for &n in nodes.iter().filter(|&&n| n >= NODES) {
+            if let Some(set) = graph.extras[n - NODES].als
+                && !named.contains(&set)
+            {
+                named.push(set);
+            }
+        }
         let mut cells = Vec::new();
         if !one_digit {
             let in_sets = through
                 .iter()
                 .flatten()
+                .chain(&named)
                 .flat_map(|&s| graph.sets[s].cells.iter());
             for c in views.iter().flat_map(|v| v.cells.iter()).chain(in_sets) {
                 if !cells.contains(c) {
@@ -799,8 +854,12 @@ impl Grid {
                 .iter()
                 .map(|s| s.map(|s| graph.sets[s].describe()))
                 .collect();
+            let intro: String = named
+                .iter()
+                .map(|&s| format!("{} is an ALS. ", graph.sets[s].describe()))
+                .collect();
             format!(
-                "{} {}",
+                "{intro}{} {}",
                 walk(&views, one_digit, &sets),
                 conclusion(first, last, &removals)
             )
@@ -1309,6 +1368,12 @@ mod tests {
                     .any(|&(c, d)| d == 2 && [idx(0, 4), idx(0, 5)].contains(&c))
         });
         assert!(into_the_als, "{:?}", step.pattern.links);
+        // The set is named even though no link inside it is used.
+        assert!(
+            step.why.starts_with("r1c5, r1c6 (2, 7, 9) is an ALS."),
+            "{}",
+            step.why
+        );
         assert_eq!(removals(Some(step)), want);
     }
 
@@ -1337,6 +1402,54 @@ mod tests {
             .expect("the ALS's 2 is a node");
         let end = super::node(idx(5, 3), 2);
         assert_eq!(graph.removals(als, end), [(idx(1, 3), 1 << 2)]);
+    }
+
+    #[test]
+    fn aic_with_als_ignores_a_cells_own_links_inside_a_set() {
+        // mixed_links_board's AIC, plus a naked pair r2c2, r3c3 {8,9} in
+        // box 1. With r1c1 {1,2} they make an ALS (1, 2, 8 and 9 in three
+        // cells) whose link between r1c1's two digits is just r1c1's own
+        // strong link. The AIC uses only that, so it passes through no set.
+        let mut cells = vec![(idx(1, 1), &[8u8, 9][..]), (idx(2, 2), &[8, 9][..])];
+        cells.extend([
+            (idx(0, 0), &[1u8, 2][..]),
+            (idx(0, 3), &[2, 6, 9][..]),
+            (idx(5, 3), &[2, 7, 8][..]),
+            (idx(5, 0), &[1, 3, 7][..]),
+            (idx(8, 0), &[1, 4, 5][..]),
+        ]);
+        let grid = staged(&cells);
+        assert!(grid.aic().is_some());
+        assert_eq!(grid.aic_with_als(), None);
+    }
+
+    /// A dealt state (found by the final review) where a two-digit cell
+    /// and a naked pair make an ALS whose inside link is also the cell's
+    /// own weak and strong links.
+    const TWO_DIGIT_CELL_IN_A_SET: (&str, &str) = (
+        "800400030073815000506030080302197008900643012060528309035900800600001003700304000",
+        "0002062020000c02440260000a00140000000000000002542440500002160000840002040960000920000300000000000000700700000001201800000000000a00000000120000920000000000000900000160000000000c00440000940920003043100841200002302b4000000306302000120000266264062",
+    );
+
+    fn board((values, masks): (&str, &str)) -> crate::logic::Grid {
+        let values: crate::sudoku::Board = std::array::from_fn(|i| values.as_bytes()[i] - b'0');
+        let cands: [u16; crate::sudoku::CELLS] =
+            std::array::from_fn(|i| u16::from_str_radix(&masks[3 * i..3 * i + 3], 16).unwrap());
+        crate::logic::Grid::with_candidates(&values, &cands)
+    }
+
+    #[test]
+    fn aic_with_als_reads_weak_links_as_weak() {
+        let grid = board(TWO_DIGIT_CELL_IN_A_SET);
+        let graph = Graph::new(&grid, super::AIC_WITH_ALS);
+        if let Some(found) = graph.shortest() {
+            for (i, set) in graph.inside(&found.nodes).iter().enumerate() {
+                assert!(set.is_none() || i % 2 == 0, "weak link {i} read as a set");
+            }
+        }
+        if let Some(step) = grid.aic_with_als() {
+            assert!(!step.why.contains("r8c4 is 2, so the set"), "{}", step.why);
+        }
     }
 
     #[test]

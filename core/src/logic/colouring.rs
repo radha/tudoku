@@ -405,16 +405,34 @@ impl Grid {
             return None;
         }
         let why = self.why(|| {
-            let one = targets.len() == 1;
+            // One witness of each colour for the first target: a candidate
+            // of that colour in its cell, or its digit in that colour in a
+            // cell it sees.
+            let (cell, digit) = targets[0];
+            let witness = |k: usize| -> Cand {
+                if held[k][cell] != 0 {
+                    (cell, held[k][cell].trailing_zeros() as u8)
+                } else {
+                    cluster.colours[k]
+                        .iter()
+                        .copied()
+                        .find(|&(e, y)| y == digit && sees(cell, e))
+                        .unwrap_or((cell, digit))
+                }
+            };
+            let rest = &targets[1..];
+            let more = match rest.len() {
+                0 => String::new(),
+                1 => format!(" {} sees both colours too.", candidates(rest)),
+                _ => format!(" {} each see both colours too.", candidates(rest)),
+            };
             format!(
                 "Along these strong links, true and false alternate, so one colour is all true. \
-             {} {} both colours, in {} cell or in cells {} with the same digit, so {} \
-             false either way (3D Medusa trap).",
-                candidates(&targets),
-                if one { "sees" } else { "each see" },
-                if one { "its own" } else { "their own" },
-                if one { "it sees" } else { "they see" },
-                if one { "it is" } else { "they are" },
+             {} sees {} and {}, one of each colour, so it is false either way (3D Medusa \
+             trap).{more}",
+                candidate(targets[0]),
+                candidate(witness(0)),
+                candidate(witness(1)),
             )
         });
         let pattern =
@@ -586,7 +604,21 @@ mod tests {
             (idx(4, 4), &[3, 8, 9]),
             (idx(4, 8), &[3, 6]),
         ]);
-        assert_eq!(removals(grid.medusa()), [(idx(4, 0), 1 << 3)]);
+        let step = grid.medusa().unwrap();
+        // The reason names a witness of each colour.
+        assert!(
+            step.why.contains("r5c1's 3 sees r5c1's 2 and r5c5's 3"),
+            "{}",
+            step.why
+        );
+        assert_eq!(removals(Some(step)), [(idx(4, 0), 1 << 3)]);
+    }
+
+    #[test]
+    fn the_medusa_example_is_small_enough_to_follow() {
+        let e = crate::tutor::examples::example(Technique::Medusa).unwrap();
+        let links = e.step.pattern.links.len();
+        assert!(links <= 16, "the worked example draws {links} links");
     }
 
     #[test]

@@ -23,3 +23,7 @@ Hard 1-2 ms:
 Easy 61µs: Medium 450µs: Hard 1ms: Master 3ms: Zen 3ms: 
 Easy 46µs: Medium 524µs: Hard 2ms: Master 1ms: Zen 4ms: 
 Easy 56µs: Medium 661µs: Hard 469µs: Master 2ms: Zen 3ms: 
+
+Re-run after the final review's fixes (inside-set links counted only at strong
+places with no plain link; sets named; Medusa witnesses): identical counts,
+0 contradicting steps.

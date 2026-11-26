@@ -93,8 +93,8 @@ fn line(t: Technique, grid: &Grid) -> String {
 /// as lines for `examples.txt`, and name the ones not found on stderr.
 ///
 /// Every state of every solve where a technique is the easiest step is a
-/// candidate; the best has the fewest empty cells, then the fewest marked
-/// candidates, so the pattern stands out on a quiet board. Only states
+/// candidate; the best marks the fewest candidates, then has the fewest
+/// empty cells, so a small pattern stands out on a quiet board. Only states
 /// where the tutor itself would name the technique count: a pattern an
 /// easier one would catch first is often just smaller ones side by side,
 /// like a hidden pair and a hidden single passing for a hidden triple.
@@ -118,7 +118,7 @@ pub fn find_examples(wanted: &[Technique], seed: u64, max_puzzles: usize) -> Vec
             {
                 seen[k] += 1;
                 let empty = grid.values().iter().filter(|&&v| v == 0).count();
-                let rank = (empty, next.pattern.marks.len());
+                let rank = (next.pattern.marks.len(), empty);
                 if best[k].as_ref().is_none_or(|b| rank < b.0) {
                     best[k] = Some((rank, line(next.technique, &grid)));
                 }
