@@ -30,7 +30,7 @@ follow. Section 4 describes Gridsage's scrolling steps window.
 - `pub const STAGES: u8 = 3`. The terminal's own `EXAMPLE_STAGES` in
   `src/app.rs:135` is also 3; keep them equal (consider defining one from the
   other).
-- All 39 lessons are rewritten: 3 to 12 steps each, no cap on steps. Lessons
+- All 39 lessons are rewritten: about a dozen steps at most, with no cap on steps; do not depend on any count. Lessons
   are a graded path in `Technique::ALL` order (each explains what is new and
   takes earlier lessons as read). Role labels (`roles`) are at most 17
   characters. The wording may still get small owner edits; the shape and API
@@ -49,7 +49,7 @@ Run `cargo test --workspace --no-fail-fast 2>&1 | grep -E "FAILED|panicked"`
 
 - `lesson_text_fits_the_pane` (assert at ~line 822): caps a lesson at 3 to 5
   steps and requires steps, legend, keys and spacing to fit within
-  `BOARD_H - 3` rows at `TEXT_W`. Pointing alone now runs 29 rows.
+  `BOARD_H - 3` rows at `TEXT_W`. A long lesson now runs far more rows than that (measure; do not assume a figure).
 - `explain_shows_the_example_not_your_game` (~1327): wants every step of
   Pointing in the pane at once. A scrolling pane cannot show them all.
 - `explain_fits_the_minimum_terminal` (~1439): wants every step of every
@@ -215,8 +215,8 @@ overlay. The 8-line minimum and the board giving way do not apply here.
    place.
 
    To find the longest lessons, compute the wrapped row count of each
-   `lesson(t).steps()` at `TEXT_W` in a throwaway test (Pointing is 29 rows;
-   some are longer).
+   `lesson(t).steps()` at `TEXT_W` in a throwaway test (the longest runs well past the pane;
+   the owner may still adjust the text).
 
 ## Branch rule
 
