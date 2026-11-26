@@ -86,8 +86,8 @@ Underlying code that causes the cutting:
      keeps the place. Gridsage does all three.
    - Scroll state belongs on `App` (a number, reset where the lesson or the
      Explain stage starts). The places that change the lesson: `browse` and
-     `step_example` in `src/app.rs` (~lines 817 and 836), `ask_tutor`
-     (~785, sets `Explain { stage: 0 }`).
+     `step_example` in `src/app.rs` (`step_example` at 817, `browse` just after), `ask_tutor`
+     (`src/app.rs:768`, sets `Explain { stage: 0 }`).
 2. **Each stage lights its own steps**, as Gridsage does. `draw_lesson`
    currently receives no stage. Pass it (the callers are `draw_explain` at
    `src/ui.rs:1219`, which already has `stage`, and, through it, both the
@@ -155,7 +155,7 @@ Underlying code that causes the cutting:
 In an Explain stage or a library lesson:
 
 - `←` / `h` and `→` / `l`: step the example's stage (`ExampleStep`;
-  `app.rs:~237` for the library, `base_key` `app.rs:~291` for the tutor).
+  `library_key` at `src/app.rs:218` for the library, `base_key` at `src/app.rs:366` for the tutor).
 - Library lesson: `↑` / `k` and `↓` / `j`: the previous or next technique
   (`LibraryTurn`), `Esc` back to the map, `?` / `F1` help.
 - Tutor Explain (game screen): `t` goes to "show me in my game", `a` applies,
