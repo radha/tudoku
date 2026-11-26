@@ -244,7 +244,7 @@ pub fn lesson(t: Technique) -> Lesson {
         },
         EmptyRectangle => Lesson {
             setup: &[
-                "Find a box where a digit fits only in one row and one column of the box: call them the box's row and the box's column. Its other four cells, where the digit doesn't fit, are the empty rectangle.",
+                "Find a box where a digit fits only in one row and one column of the box: call them the box's row and the box's column. The box's other four cells, where the digit doesn't fit, are the empty rectangle.",
                 "The digit must fit somewhere in the box's row outside the box's column, and somewhere in the box's column outside the box's row.",
                 "Outside the box, find a column that doesn't pass through it, where the digit fits in exactly two cells: the near cell, in the box's row, and the far cell, outside the box's three rows.",
             ],
@@ -281,8 +281,8 @@ pub fn lesson(t: Technique) -> Lesson {
             logic: &[
                 "Suppose each of the four corners held one of those two digits. Corners in the same row or column see each other, so each row and each column of the rectangle would hold one of each digit.",
                 "Because the corners lie in exactly two boxes, each box holds two corners that share a row or column, so each box would hold one of each digit too.",
-                "That is what the two boxes are for: a box holding a single corner might already hold the other digit elsewhere, and swapping would put that digit in the box twice.",
                 "Swapping the two digits in all four corners would then leave every row, column and box correct, and give the puzzle a second solution, but a proper puzzle has only one.",
+                "That is what the two boxes are for: in four boxes, a box holding a single corner might already hold the other digit elsewhere, and the swap would put that digit in the box twice.",
                 "So the four corners can't all hold those two digits, and since the floor can only hold those two, the fourth corner can't be either of them.",
             ],
             result: &["Remove both of the two digits from the fourth corner."],
@@ -526,8 +526,8 @@ pub fn lesson(t: Technique) -> Lesson {
                 "Call the last cell's remaining digit Y. The ends of the chain are X in the first cell and Y in the last cell.",
             ],
             logic: &[
-                "Suppose the first cell isn't X. Then the first cell is its other digit.",
-                "The second cell sees the first cell and fits that digit too, so the second cell isn't that digit: the second cell is its remaining digit.",
+                "Suppose the first cell isn't X. Then the first cell is its other digit: a cell's only two digits form a strong link.",
+                "The second cell sees the first cell and fits that digit too, so the second cell isn't that digit, and is its remaining digit: each step from one cell to the next is a weak link.",
                 "The same happens at every cell down the chain, until the last cell is Y. So the first cell is X, or the last cell is Y.",
             ],
             result: &[
