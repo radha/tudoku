@@ -62,6 +62,7 @@ pub enum Technique {
     AlsXyWing,
     SueDeCoq,
     DeathBlossom,
+    AicWithAls,
 }
 
 impl Technique {
@@ -108,6 +109,7 @@ impl Technique {
         Technique::AlsXyWing,
         Technique::SueDeCoq,
         Technique::DeathBlossom,
+        Technique::AicWithAls,
     ];
 
     pub fn name(self) -> &'static str {
@@ -154,6 +156,7 @@ impl Technique {
             Technique::AlsXyWing => "ALS-XY-Wing",
             Technique::SueDeCoq => "Sue de Coq",
             Technique::DeathBlossom => "Death Blossom",
+            Technique::AicWithAls => "AIC with ALS",
         }
     }
 
@@ -493,6 +496,7 @@ impl Grid {
             AlsXyWing => self.als_xy_wing(),
             SueDeCoq => self.sue_de_coq(),
             DeathBlossom => self.death_blossom(),
+            AicWithAls => self.aic_with_als(),
         }
     }
 
@@ -735,7 +739,7 @@ mod tests {
         for (i, &t) in Technique::ALL.iter().enumerate() {
             assert_eq!(t as usize, i, "{t:?}");
         }
-        assert_eq!(*Technique::ALL.last().unwrap(), Technique::DeathBlossom);
+        assert_eq!(*Technique::ALL.last().unwrap(), Technique::AicWithAls);
     }
 
     #[test]
@@ -891,6 +895,7 @@ mod tests {
             AlsXyWing,
             SueDeCoq,
             DeathBlossom,
+            AicWithAls,
         ] {
             assert!(found[t as usize] > 0, "{t:?} never fired: {found:?}");
         }

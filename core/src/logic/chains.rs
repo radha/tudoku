@@ -10,9 +10,11 @@
 
 use super::{
     Cells, Grid, HOUSE_CELLS, Link, LinkKind, Mark, Pattern, Role, SEEN, Step, Technique, are,
-    cell_list, cells_in, digit_list, listing, rc, sees,
+    bits, cell_list, cells_in, digit_list, listing, rc, sees,
 };
 use std::collections::HashMap;
+
+use super::sets::Als;
 
 use crate::sudoku::{CELLS, N, box_of_cell, col_of, row_of};
 
@@ -52,6 +54,9 @@ struct Rules {
     /// Nodes for a digit's two or three cells in one box and one row or
     /// column, linked like single cells: Grouped X-Chain.
     groups: bool,
+    /// Nodes for a digit in an almost locked set of two to four cells,
+    /// with a strong link between any two digits of one set: AIC with ALS.
+    als: bool,
 }
 
 /// One digit: pairs in houses, and cells that see each other.
@@ -61,6 +66,7 @@ const X_CHAIN: Rules = Rules {
     in_cell: false,
     bivalue_only: false,
     groups: false,
+    als: false,
 };
 
 /// An X-Chain whose links may also join groups.
@@ -76,6 +82,7 @@ const XY_CHAIN: Rules = Rules {
     in_cell: false,
     bivalue_only: true,
     groups: false,
+    als: false,
 };
 
 const AIC: Rules = Rules {
@@ -84,13 +91,26 @@ const AIC: Rules = Rules {
     in_cell: true,
     bivalue_only: false,
     groups: false,
+    als: false,
 };
+
+/// An AIC that may pass through almost locked sets.
+const AIC_WITH_ALS: Rules = Rules { als: true, ..AIC };
 
 /// A node beyond the candidates: `digit` in one of `cells`, true when one
 /// of them is the digit. Its id is `NODES` plus its index in `extras`.
 struct Extra {
     cells: Cells,
     digit: u8,
+}
+
+/// A strong link inside an almost locked set: between two of its digits,
+/// `set` indexing `Graph::sets`.
+#[derive(Clone, Copy)]
+struct AlsLink {
+    from: Node,
+    to: Node,
+    set: usize,
 }
 
 /// The candidates a chain may run through, and the links between them.
@@ -106,6 +126,10 @@ struct Graph<'a> {
     all_spots: [Cells; 10],
     /// The nodes after the candidates.
     extras: Vec<Extra>,
+    /// The almost locked sets of two to four cells, when the rules use them.
+    sets: Vec<Als>,
+    /// The strong links inside them, each way, in the order they were made.
+    als_links: Vec<AlsLink>,
     /// Every node's links, worked out once when there are extras; without
     /// them, a candidate's links come straight from the board.
     links: Option<Links>,
@@ -159,15 +183,74 @@ impl<'a> Graph<'a> {
             all_spots: spread(&grid.cands),
             cands,
             extras: Vec::new(),
+            sets: Vec::new(),
+            als_links: Vec::new(),
             links: None,
         };
         if rules.groups {
             graph.add_groups();
         }
-        if !graph.extras.is_empty() {
+        if rules.als {
+            graph.add_als();
+        }
+        if !graph.extras.is_empty() || !graph.als_links.is_empty() {
             graph.links = Some(graph.link_all());
         }
         graph
+    }
+
+    /// A node for each digit of each almost locked set of two to four
+    /// cells (its cells where the digit fits; one cell is that candidate),
+    /// and a strong link between any two digits of one set: if the set
+    /// doesn't hold one, its cells fit only as many digits as there are
+    /// cells, so it holds every other.
+    fn add_als(&mut self) {
+        let sets: Vec<Als> = self
+            .grid
+            .almost_locked_sets(4)
+            .into_iter()
+            .filter(|s| s.cells.len() >= 2)
+            .collect();
+        let mut index: HashMap<(Cells, u8), Node> = self
+            .extras
+            .iter()
+            .enumerate()
+            .map(|(i, x)| ((x.cells, x.digit), NODES + i))
+            .collect();
+        for (i, set) in sets.iter().enumerate() {
+            let ids: Vec<Node> = bits(set.digits)
+                .map(|d| {
+                    let (cells, d) = (set.spots[d], d as u8);
+                    if cells.count_ones() == 1 {
+                        node(cells.trailing_zeros() as usize, d)
+                    } else {
+                        *index.entry((cells, d)).or_insert_with(|| {
+                            self.extras.push(Extra { cells, digit: d });
+                            NODES + self.extras.len() - 1
+                        })
+                    }
+                })
+                .collect();
+            for (a, &from) in ids.iter().enumerate() {
+                for &to in &ids[a + 1..] {
+                    self.als_links.push(AlsLink { from, to, set: i });
+                    self.als_links.push(AlsLink {
+                        from: to,
+                        to: from,
+                        set: i,
+                    });
+                }
+            }
+        }
+        self.sets = sets;
+    }
+
+    /// The set whose inside strong link joins `from` to `to`, if any.
+    fn als_link(&self, from: Node, to: Node) -> Option<usize> {
+        self.als_links
+            .iter()
+            .find(|l| l.from == from && l.to == to)
+            .map(|l| l.set)
     }
 
     /// A node for each box-row and box-column crossing where a digit takes
@@ -252,6 +335,13 @@ impl<'a> Graph<'a> {
                 if NODES + i != n && x.digit == d && x.cells & cells == 0 && x.cells & !seers == 0 {
                     weak[n].push(NODES + i);
                 }
+            }
+        }
+        // Then the links inside each almost locked set, after a node's
+        // others.
+        for l in &self.als_links {
+            if !strong[l.from].contains(&l.to) {
+                strong[l.from].push(l.to);
             }
         }
         Links { strong, weak }
@@ -436,6 +526,16 @@ impl<'a> Graph<'a> {
                 return None;
             }
         }
+        // An AIC with ALS must pass through a set: an ALS node, or the
+        // strong link between two of a set's digits.
+        if self.rules.als
+            && nodes.iter().all(|&n| n < NODES)
+            && nodes
+                .windows(2)
+                .all(|w| self.als_link(w[0], w[1]).is_none())
+        {
+            return None;
+        }
         let hits_itself = removals.iter().any(|&(c, mask)| {
             nodes
                 .iter()
@@ -616,6 +716,12 @@ impl Grid {
         self.chain_step(Technique::Aic, AIC)
     }
 
+    /// The shortest chain of any links that passes through an almost
+    /// locked set.
+    pub(super) fn aic_with_als(&self) -> Option<Step> {
+        self.chain_step(Technique::AicWithAls, AIC_WITH_ALS)
+    }
+
     fn chain_step(&self, technique: Technique, rules: Rules) -> Option<Step> {
         let graph = Graph::new(self, rules);
         let Found { nodes, removals } = graph.shortest()?;
@@ -671,20 +777,31 @@ impl Grid {
         for v in &views[1..views.len() - 1] {
             marks.extend(mark(v, Role::Other));
         }
+        // The set each link inside an almost locked set passes through.
+        let through: Vec<Option<usize>> = nodes
+            .windows(2)
+            .map(|w| graph.als_link(w[0], w[1]))
+            .collect();
         let mut cells = Vec::new();
         if !one_digit {
-            for v in &views {
-                for &c in &v.cells {
-                    if !cells.contains(&c) {
-                        cells.push(c);
-                    }
+            let in_sets = through
+                .iter()
+                .flatten()
+                .flat_map(|&s| graph.sets[s].cells.iter());
+            for c in views.iter().flat_map(|v| v.cells.iter()).chain(in_sets) {
+                if !cells.contains(c) {
+                    cells.push(*c);
                 }
             }
         }
         let why = self.why(|| {
+            let sets: Vec<Option<String>> = through
+                .iter()
+                .map(|s| s.map(|s| graph.sets[s].describe()))
+                .collect();
             format!(
                 "{} {}",
-                walk(&views, one_digit),
+                walk(&views, one_digit, &sets),
                 conclusion(first, last, &removals)
             )
         });
@@ -716,8 +833,9 @@ fn either(cells: &[usize]) -> String {
 }
 
 /// The chain read from its first end: "If r1c1 isn't 4, r1c6 is, so r4c6
-/// isn't, so ...". On one digit the digit is named only once.
-fn walk(chain: &[View], one_digit: bool) -> String {
+/// isn't, so ...". On one digit the digit is named only once. A link
+/// inside an almost locked set names the set (`sets`, one per link).
+fn walk(chain: &[View], one_digit: bool, sets: &[Option<String>]) -> String {
     let first = &chain[0];
     let steps: Vec<String> = chain
         .windows(2)
@@ -725,7 +843,9 @@ fn walk(chain: &[View], one_digit: bool) -> String {
         .map(|(i, w)| {
             let (from, to) = (&w[0], &w[1]);
             let d = to.digit;
-            if to.cells.len() == 1 && to.cells == from.cells {
+            if let Some(Some(set)) = sets.get(i) {
+                format!("the set {set} then holds {d}, so {} {d}", phrase(to, true))
+            } else if to.cells.len() == 1 && to.cells == from.cells {
                 if i % 2 == 0 {
                     format!("it's {d}")
                 } else {
@@ -1005,19 +1125,23 @@ mod tests {
         assert_eq!(removals(Some(step)), [(idx(4, 0), 1 << 1)]);
     }
 
-    #[test]
-    fn aic_with_mixed_links() {
-        // r1c1=1 =cell= r1c1=2 -row 1- r1c4=2 =column 4= r6c4=2 -cell-
-        // r6c4=7 =row 6= r6c1=7. So r1c1 is 1 or r6c1 is 7; they share
-        // column 1, so r6c1 can't be 1 either way. r9c1 keeps column 1 from
-        // being a pair on 1.
-        let grid = staged(&[
+    /// r1c1=1 =cell= r1c1=2 -row 1- r1c4=2 =column 4= r6c4=2 -cell-
+    /// r6c4=7 =row 6= r6c1=7. So r1c1 is 1 or r6c1 is 7; they share
+    /// column 1, so r6c1 can't be 1 either way. r9c1 keeps column 1 from
+    /// being a pair on 1.
+    fn mixed_links_board() -> crate::logic::Grid {
+        staged(&[
             (idx(0, 0), &[1, 2]),
             (idx(0, 3), &[2, 6, 9]),
             (idx(5, 3), &[2, 7, 8]),
             (idx(5, 0), &[1, 3, 7]),
             (idx(8, 0), &[1, 4, 5]),
-        ]);
+        ])
+    }
+
+    #[test]
+    fn aic_with_mixed_links() {
+        let grid = mixed_links_board();
         let step = grid.aic().unwrap();
         assert_eq!(step.technique, Technique::Aic);
         assert_eq!(step.pattern.digit, None);
@@ -1123,6 +1247,99 @@ mod tests {
     }
 
     #[test]
+    fn aic_with_als_enters_on_one_digit_and_leaves_on_another() {
+        // r1c1 {1,2}, r1c5 {2,3,7} and r1c6 {2,7} are an ALS in row 1: three
+        // cells fitting 1, 2, 3 and 7. If r1c1 isn't 1, the set has no 1 and
+        // holds 2, 3 and 7: r1c5 is 3. Then r5c5 {1,3} isn't 3, so it's 1.
+        // r1c1 or r5c5 is 1, and r5c1 sees both. r8c1 and r5c9 keep column
+        // 1 and row 5 from pairing.
+        let grid = staged(&[
+            (idx(0, 0), &[1, 2]),
+            (idx(0, 4), &[2, 3, 7]),
+            (idx(0, 5), &[2, 7]),
+            (idx(4, 4), &[1, 3]),
+            (idx(4, 0), &[1, 9]),
+            (idx(7, 0), &[1, 8]),
+            (idx(4, 8), &[1, 8]),
+        ]);
+        assert_eq!(grid.aic(), None, "no chain of single candidates does it");
+        let step = grid.aic_with_als().unwrap();
+        assert_eq!(step.technique, Technique::AicWithAls);
+        assert_eq!(kinds(&step), [S, W, S]);
+        // In on 1 at r1c1, out on 3 at r1c5.
+        assert_eq!(step.pattern.links[0].from, (idx(0, 0), 1));
+        assert_eq!(step.pattern.links[0].to, (idx(0, 4), 3));
+        assert!(
+            step.why.contains("r1c1, r1c5, r1c6 (1, 2, 3, 7)"),
+            "{}",
+            step.why
+        );
+        assert_eq!(removals(Some(step)), [(idx(4, 0), 1 << 1)]);
+    }
+
+    /// On 2: row 1 fits it at r1c1 and in the ALS r1c5 {2,7}, r1c6
+    /// {2,7,9}, so r1c1 and the ALS's 2 are strongly linked through the
+    /// row. r3c4 sees both ALS cells (box 2), and column 4 fits 2 only at
+    /// r3c4 and r8c4. If r1c1 isn't 2 the ALS holds it, so r3c4 isn't and
+    /// r8c4 is: r1c1 or r8c4 is 2, and r8c1 sees both. The pads' other
+    /// digits keep them out of any ALS.
+    fn als_row_link_board() -> (crate::logic::Grid, Vec<(usize, u16)>) {
+        let grid = staged(&[
+            (idx(0, 0), &[2, 4]),
+            (idx(0, 4), &[2, 7]),
+            (idx(0, 5), &[2, 7, 9]),
+            (idx(2, 3), &[2, 8]),
+            (idx(7, 3), &[2, 6]),
+            (idx(7, 0), &[2, 5]),
+            (idx(4, 0), &[2, 3, 9]),
+            (idx(7, 8), &[2, 1, 3]),
+        ]);
+        (grid, vec![(idx(7, 0), 1 << 2)])
+    }
+
+    #[test]
+    fn aic_with_als_links_an_als_through_a_row() {
+        let (grid, want) = als_row_link_board();
+        let step = grid.aic_with_als().unwrap();
+        let into_the_als = step.pattern.links.iter().any(|l| {
+            l.kind == S
+                && [l.from, l.to].contains(&(idx(0, 0), 2))
+                && [l.from, l.to]
+                    .iter()
+                    .any(|&(c, d)| d == 2 && [idx(0, 4), idx(0, 5)].contains(&c))
+        });
+        assert!(into_the_als, "{:?}", step.pattern.links);
+        assert_eq!(removals(Some(step)), want);
+    }
+
+    #[test]
+    fn aic_with_als_needs_an_als() {
+        // aic_with_mixed_links's board has no ALS of two or more cells.
+        assert_eq!(mixed_links_board().aic_with_als(), None);
+    }
+
+    #[test]
+    fn aic_with_als_clears_only_cells_seeing_all_of_an_als_end() {
+        // Ends: the ALS r1c5 {2,7}, r1c6 {2,7,9} on 2, and r6c4's 2. r2c4
+        // sees both ALS cells (box 2) and r6c4 (column 4): it loses 2.
+        // r5c5 sees r6c4 (box 5) and r1c5 (column 5) but not r1c6: it
+        // keeps 2.
+        let grid = staged(&[
+            (idx(0, 4), &[2, 7]),
+            (idx(0, 5), &[2, 7, 9]),
+            (idx(5, 3), &[2, 8]),
+            (idx(1, 3), &[2, 5, 6]),
+            (idx(4, 4), &[2, 4, 6]),
+        ]);
+        let graph = Graph::new(&grid, super::AIC_WITH_ALS);
+        let als = (0..graph.len())
+            .find(|&n| graph.digit(n) == 2 && graph.cells(n) == (1 << idx(0, 4)) | (1 << idx(0, 5)))
+            .expect("the ALS's 2 is a node");
+        let end = super::node(idx(5, 3), 2);
+        assert_eq!(graph.removals(als, end), [(idx(1, 3), 1 << 2)]);
+    }
+
+    #[test]
     fn chains_never_exceed_eleven_links() {
         let mut longest = 0;
         dealt_states(|grid, _, _| {
@@ -1131,6 +1348,7 @@ mod tests {
                 Technique::GroupedXChain,
                 Technique::XYChain,
                 Technique::Aic,
+                Technique::AicWithAls,
             ] {
                 if let Some(step) = grid.find(t) {
                     longest = longest.max(step.pattern.links.len());

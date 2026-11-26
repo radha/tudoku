@@ -2003,10 +2003,10 @@ mod tests {
         let at = Technique::FullHouse;
         assert_eq!(app.library, Some(Library::Lesson { at, stage: 1 }));
         key(&mut app, KeyCode::Esc);
-        app.apply(Action::LibraryOpen(Technique::DeathBlossom));
+        app.apply(Action::LibraryOpen(Technique::AicWithAls));
         key(&mut app, KeyCode::Right);
         key(&mut app, KeyCode::Down);
-        let at = Technique::DeathBlossom;
+        let at = Technique::AicWithAls;
         assert_eq!(app.library, Some(Library::Lesson { at, stage: 1 }));
     }
 

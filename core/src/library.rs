@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn columns_hold_every_technique_once_by_level() {
         let counts: Vec<usize> = Difficulty::ALL.iter().map(|&d| column(d).len()).collect();
-        assert_eq!(counts, [3, 6, 13, 11, 9]);
+        assert_eq!(counts, [3, 6, 13, 11, 10]);
         let all: Vec<Technique> = Difficulty::ALL
             .iter()
             .flat_map(|&d| column(d).iter().copied())
@@ -115,7 +115,8 @@ mod tests {
         assert_eq!(turn(HiddenRectangle, 1), Swordfish, "crosses into Master");
         assert_eq!(turn(Swordfish, -1), HiddenRectangle);
         assert_eq!(turn(FullHouse, -1), FullHouse);
-        assert_eq!(turn(DeathBlossom, 1), DeathBlossom);
+        assert_eq!(turn(DeathBlossom, 1), AicWithAls);
+        assert_eq!(turn(AicWithAls, 1), AicWithAls);
     }
 
     #[test]
@@ -123,5 +124,6 @@ mod tests {
         assert_eq!(place(FullHouse), 1);
         assert_eq!(place(Skyscraper), 13);
         assert_eq!(place(DeathBlossom), 42);
+        assert_eq!(place(AicWithAls), 43);
     }
 }

@@ -108,7 +108,7 @@ pub fn level_of(t: Technique) -> Difficulty {
         Swordfish | XYZWing | WWing | FinnedXWing | RemotePair | SimpleColouring | BugPlusOne
         | Jellyfish | FinnedSwordfish | WXYZWing | FinnedJellyfish => Difficulty::Master,
         XChain | GroupedXChain | Medusa | XYChain | Aic | AlsXz | AlsXyWing | SueDeCoq
-        | DeathBlossom => Difficulty::Zen,
+        | DeathBlossom | AicWithAls => Difficulty::Zen,
     }
 }
 

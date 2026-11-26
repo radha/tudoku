@@ -55,7 +55,7 @@ impl Als {
     }
 
     /// The set as players read it: "r1c1, r1c2 (1, 2, 3)".
-    fn describe(&self) -> String {
+    pub(super) fn describe(&self) -> String {
         let cells: Vec<String> = self.cells.iter().map(|&c| rc(c)).collect();
         let digits: Vec<String> = bits(self.digits).map(|d| d.to_string()).collect();
         format!("{} ({})", cells.join(", "), digits.join(", "))

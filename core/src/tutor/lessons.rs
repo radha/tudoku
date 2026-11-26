@@ -674,6 +674,24 @@ pub fn lesson(t: Technique) -> Lesson {
             ],
             roles: ("Z digit", "stem digits"),
         },
+        AicWithAls => Lesson {
+            setup: &[
+                "Find a chain as in the AIC that also passes through an ALS, as in ALS-XZ.",
+                "In the chain, an ALS digit stands for the cells of the ALS where that digit fits: it is true if one of those cells is that digit, and false if none is.",
+                "The first and last candidates or ALS digits of the chain are its ends.",
+            ],
+            logic: &[
+                "Two digits of one ALS have a strong link. If the ALS doesn't hold one of them, its cells fit only as many digits as there are cells, so each of its other digits is in it, and the second digit too.",
+                "An ALS digit can also have the strong link a candidate has: if its cells and the cells of one other candidate or ALS digit are all the cells where that digit fits in some row, column or box, one of them holds it.",
+                "A weak link joins two candidates or ALS digits of the same digit when every cell of one where the digit fits sees every such cell of the other: if one is true, the other is false.",
+                "As in the AIC, if the first end is false, the links make the last end true, so at least one end is true.",
+            ],
+            result: &[
+                "If both ends are the same digit, any cell outside the chain that sees every cell of both ends where the digit fits can't be that digit.",
+                "If the ends are candidates on different digits in cells that see each other, each end's cell can't be the other end's digit, as in the AIC.",
+            ],
+            roles: ("ends", "chain"),
+        },
     }
 }
 
@@ -725,6 +743,7 @@ pub fn gist(t: Technique) -> &'static str {
         AlsXyWing => "three ALSs joined by two link digits",
         SueDeCoq => "where a box meets a row or column, digits split between them",
         DeathBlossom => "a stem cell with a petal for each of its digits",
+        AicWithAls => "an AIC that may pass through an almost locked set",
     }
 }
 
