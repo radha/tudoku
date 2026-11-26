@@ -15,14 +15,14 @@ use super::{
 use crate::sudoku::{ALL_DIGITS, CELLS, HOUSES, N, col_of, row_of};
 
 /// An almost locked set: `cells`, all in `house`, fitting `digits`.
-struct Als {
-    cells: Vec<usize>,
-    digits: u16,
+pub(super) struct Als {
+    pub(super) cells: Vec<usize>,
+    pub(super) digits: u16,
     house: usize,
     /// `cells` as a set.
-    set: Cells,
+    pub(super) set: Cells,
     /// For each digit, the cells of the set that fit it.
-    spots: [Cells; 10],
+    pub(super) spots: [Cells; 10],
     /// For each digit of the set, the cells that see every cell of the
     /// set that fits it.
     seers: [Cells; 10],
@@ -151,7 +151,7 @@ impl Search<'_> {
 impl Grid {
     /// Every almost locked set of at most `max` cells, each once, smallest
     /// first.
-    fn almost_locked_sets(&self, max: usize) -> Vec<Als> {
+    pub(super) fn almost_locked_sets(&self, max: usize) -> Vec<Als> {
         let mut search = Search {
             grid: self,
             max,

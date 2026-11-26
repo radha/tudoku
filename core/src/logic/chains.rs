@@ -72,6 +72,14 @@ const AIC: Rules = Rules {
     bivalue_only: false,
 };
 
+/// A node beyond the candidates: `digit` in one of `cells`, true when one
+/// of them is the digit. Its id is `NODES` plus its index in `extras`.
+#[allow(dead_code)] // built by Grouped X-Chain and AIC with ALS (Tasks 3 and 5)
+struct Extra {
+    cells: Cells,
+    digit: u8,
+}
+
 /// The candidates a chain may run through, and the links between them.
 struct Graph<'a> {
     grid: &'a Grid,
@@ -83,6 +91,8 @@ struct Graph<'a> {
     /// For each digit, the cells where it is a candidate at all: what a
     /// chain can remove.
     all_spots: [Cells; 10],
+    /// The nodes after the candidates.
+    extras: Vec<Extra>,
 }
 
 /// A chain found: its candidates from end to end, and what it removes.
@@ -118,6 +128,47 @@ impl<'a> Graph<'a> {
             spots: spread(&cands),
             all_spots: spread(&grid.cands),
             cands,
+            extras: Vec::new(),
+        }
+    }
+
+    /// How many node ids there are: the candidates, then the extras.
+    fn len(&self) -> usize {
+        NODES + self.extras.len()
+    }
+
+    /// The cells of node `n`: one for a candidate.
+    fn cells(&self, n: Node) -> Cells {
+        if n < NODES {
+            1 << cell_of(n)
+        } else {
+            self.extras[n - NODES].cells
+        }
+    }
+
+    /// The digit of node `n`.
+    fn digit(&self, n: Node) -> u8 {
+        if n < NODES {
+            digit_of(n)
+        } else {
+            self.extras[n - NODES].digit
+        }
+    }
+
+    /// The nodes `n` has a weak link to, candidates first: the digit in a
+    /// cell that sees `n`'s, then `n`'s cell's other digits.
+    fn weak(&self, n: Node, out: &mut Vec<Node>) {
+        out.clear();
+        if n < NODES {
+            let (c, d) = (cell_of(n), digit_of(n));
+            out.extend(cells_in(SEEN[c] & self.spots[usize::from(d)]).map(|p| node(p, d)));
+            if self.rules.in_cell {
+                out.extend(
+                    (1..=9u8)
+                        .filter(|&e| e != d && self.cands[c] & (1 << e) != 0)
+                        .map(|e| node(c, e)),
+                );
+            }
         }
     }
 
@@ -125,6 +176,9 @@ impl<'a> Graph<'a> {
     /// pair as a row and a box, so one may come twice.
     fn strong(&self, n: Node, out: &mut Vec<Node>) {
         out.clear();
+        if n >= NODES {
+            return;
+        }
         let (c, d) = (cell_of(n), digit_of(n));
         if self.rules.conjugates {
             for h in [row_of(c), N + col_of(c), 2 * N + box_of_cell(c)] {
@@ -140,23 +194,27 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// The shortest chain that removes something, trying every candidate
-    /// as its first end. Ties go to the first found.
+    /// The shortest chain that removes something, trying every node as
+    /// its first end, candidates first. Ties go to the first found.
     fn shortest(&self) -> Option<Found> {
         // A chain grows from its first end one link at a time. A state is
-        // a candidate and whether the next link must be strong (0) or
-        // weak (1); `seen` marks the states reached, per digit, and
-        // `parent` the candidate each was reached from.
-        let mut parent = [[0u16; NODES]; 2];
-        let mut queue: Vec<(Node, usize)> = Vec::with_capacity(2 * NODES);
+        // a node and whether the next link must be strong (0) or weak (1);
+        // `seen` marks the states reached and `parent` the node each was
+        // reached from.
+        let total = self.len();
+        let mut parent = vec![[0u32; 2]; total];
+        let mut seen = vec![[false; 2]; total];
+        let mut queue: Vec<(Node, usize)> = Vec::with_capacity(2 * total);
         let mut strong = Vec::with_capacity(4);
+        let mut weak = Vec::with_capacity(32);
         let mut best: Option<Found> = None;
         let mut limit = MAX_LINKS;
-        for start in (0..CELLS).flat_map(|c| {
+        let candidates = (0..CELLS).flat_map(|c| {
             (1..=9u8)
                 .filter(move |&d| self.cands[c] & (1 << d) != 0)
                 .map(move |d| node(c, d))
-        }) {
+        });
+        for start in candidates.chain(NODES..total) {
             if limit < 3 {
                 break;
             }
@@ -164,10 +222,8 @@ impl<'a> Graph<'a> {
             if strong.is_empty() {
                 continue;
             }
-            let mut seen = [[0 as Cells; 10]; 2];
-            let (sc, sd) = (cell_of(start), usize::from(digit_of(start)));
-            seen[0][sd] |= 1 << sc;
-            seen[1][sd] |= 1 << sc;
+            seen.fill([false; 2]);
+            seen[start] = [true; 2];
             queue.clear();
             queue.push((start, 0));
             let mut layer = 0..1;
@@ -177,17 +233,15 @@ impl<'a> Graph<'a> {
             'search: for links in 0..bound {
                 for at in layer.clone() {
                     let (n, next) = queue[at];
-                    let (c, d) = (cell_of(n), digit_of(n));
                     if next == 0 {
                         // A strong link ends a chain of `links + 1`.
                         self.strong(n, &mut strong);
                         for &m in &strong {
-                            let (mc, md) = (cell_of(m), usize::from(digit_of(m)));
-                            if seen[1][md] & (1 << mc) != 0 {
+                            if seen[m][1] {
                                 continue;
                             }
-                            seen[1][md] |= 1 << mc;
-                            parent[1][m] = n as u16;
+                            seen[m][1] = true;
+                            parent[m][1] = n as u32;
                             queue.push((m, 1));
                             if links + 1 >= 3
                                 && let Some(found) = self.chain(start, m, links + 1, &parent)
@@ -199,23 +253,12 @@ impl<'a> Graph<'a> {
                         }
                     } else if links + 2 <= bound {
                         // A weak link, which a strong one must then follow.
-                        let mut to = |m: Node, seen: &mut [[Cells; 10]; 2]| {
-                            let (mc, md) = (cell_of(m), usize::from(digit_of(m)));
-                            if seen[0][md] & (1 << mc) == 0 {
-                                seen[0][md] |= 1 << mc;
-                                parent[0][m] = n as u16;
+                        self.weak(n, &mut weak);
+                        for &m in &weak {
+                            if !seen[m][0] {
+                                seen[m][0] = true;
+                                parent[m][0] = n as u32;
                                 queue.push((m, 0));
-                            }
-                        };
-                        let du = usize::from(d);
-                        for p in cells_in(SEEN[c] & self.spots[du] & !seen[0][du]) {
-                            to(node(p, d), &mut seen);
-                        }
-                        if self.rules.in_cell {
-                            for e in 1..=9u8 {
-                                if e != d && self.cands[c] & (1 << e) != 0 {
-                                    to(node(c, e), &mut seen);
-                                }
                             }
                         }
                     }
@@ -232,13 +275,7 @@ impl<'a> Graph<'a> {
     /// The chain from `start` to `end`, `links` long, traced back through
     /// `parent`, if it never repeats a candidate and removes something
     /// that isn't one of its own.
-    fn chain(
-        &self,
-        start: Node,
-        end: Node,
-        links: usize,
-        parent: &[[u16; NODES]; 2],
-    ) -> Option<Found> {
+    fn chain(&self, start: Node, end: Node, links: usize, parent: &[[u32; 2]]) -> Option<Found> {
         let removals = self.removals(start, end);
         if removals.is_empty() {
             return None;
@@ -246,7 +283,7 @@ impl<'a> Graph<'a> {
         let mut nodes = vec![end];
         let mut at = end;
         for k in 0..links {
-            at = usize::from(parent[1 - k % 2][at]);
+            at = parent[at][1 - k % 2] as usize;
             nodes.push(at);
         }
         nodes.reverse();
@@ -255,7 +292,7 @@ impl<'a> Graph<'a> {
         let hits_itself = removals.iter().any(|&(c, mask)| {
             nodes
                 .iter()
-                .any(|&n| cell_of(n) == c && mask & (1 << digit_of(n)) != 0)
+                .any(|&n| self.cells(n) & (1 << c) != 0 && mask & (1 << self.digit(n)) != 0)
         });
         (!repeats && !hits_itself).then_some(Found { nodes, removals })
     }
@@ -265,12 +302,18 @@ impl<'a> Graph<'a> {
     /// digits, in two cells that see each other, neither cell can be the
     /// other's digit.
     fn removals(&self, start: Node, end: Node) -> Vec<(usize, u16)> {
-        let (a, x) = (cell_of(start), digit_of(start));
-        let (b, y) = (cell_of(end), digit_of(end));
+        let (x, y) = (self.digit(start), self.digit(end));
         if x == y {
-            let targets = SEEN[a] & SEEN[b] & self.all_spots[usize::from(x)];
+            // Outside both ends, seeing every cell of each.
+            let ends = self.cells(start) | self.cells(end);
+            let targets =
+                cells_in(ends).fold(self.all_spots[usize::from(x)] & !ends, |t, c| t & SEEN[c]);
             return cells_in(targets).map(|c| (c, 1 << x)).collect();
         }
+        if start >= NODES || end >= NODES {
+            return Vec::new();
+        }
+        let (a, b) = (cell_of(start), cell_of(end));
         let cands = &self.grid.cands;
         let mut removals = Vec::new();
         if sees(a, b) {
@@ -712,6 +755,33 @@ mod tests {
         assert!(inside(W).contains(&true) && inside(W).contains(&false));
         assert_eq!(ends(&step), [(idx(0, 0), 1), (idx(5, 0), 7)]);
         assert_eq!(removals(Some(step)), [(idx(5, 0), 1 << 1)]);
+    }
+
+    /// FNV-1a: a stable hash, unlike `DefaultHasher`, across toolchains.
+    fn fnv(bytes: &[u8], mut h: u64) -> u64 {
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+        }
+        h
+    }
+
+    /// The digest of every X-Chain, XY-Chain and AIC step at every dealt
+    /// state, as the engine found them before chains could hold groups and
+    /// ALS digits.
+    const DIGEST: u64 = 12_022_440_975_502_628_499;
+
+    #[test]
+    fn chain_steps_are_unchanged() {
+        let mut h = 0xcbf2_9ce4_8422_2325;
+        dealt_states(|grid, _, _| {
+            for t in [Technique::XChain, Technique::XYChain, Technique::Aic] {
+                if let Some(s) = grid.find(t) {
+                    let seen = format!("{:?}{:?}{:?}{}", s.technique, s.effect, s.pattern, s.why);
+                    h = fnv(seen.as_bytes(), h);
+                }
+            }
+        });
+        assert_eq!(h, DIGEST, "a chain step changed");
     }
 
     #[test]
