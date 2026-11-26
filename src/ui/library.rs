@@ -211,7 +211,7 @@ mod tests {
         });
         let (lines, hits) = draw(&app, MIN_W, MIN_H);
         let screen = text(&lines);
-        for (d, n) in Difficulty::ALL.iter().zip([3, 6, 13, 11, 7]) {
+        for (d, n) in Difficulty::ALL.iter().zip([3, 6, 13, 11, 8]) {
             let heading = format!("{} {n}", d.name().to_uppercase());
             assert!(screen.contains(&heading), "{screen}");
         }

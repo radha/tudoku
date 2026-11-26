@@ -411,31 +411,31 @@ pub fn lesson(t: Technique) -> Lesson {
         },
         RemotePair => Lesson {
             setup: &[
-                "Find a group of four or more cells where only the same two digits fit, joined up by seeing each other: you can get from any cell of the group to any other, one cell it sees at a time.",
+                "Find a cluster of four or more cells where only the same two digits fit, joined up by seeing each other: you can get from any cell of the cluster to any other, one cell it sees at a time.",
             ],
             logic: &[
-                "Two cells of the group that see each other can't be the same digit, so one is each digit.",
-                "Colour one cell of the group A. Colour the group's cells that it sees B, the group's cells that those see A, and so on, until the whole group is coloured.",
+                "Two cells of the cluster that see each other can't be the same digit, so one is each digit.",
+                "Colour one cell of the cluster A. Colour the cluster's cells that it sees B, the cluster's cells that those see A, and so on, until the whole cluster is coloured.",
                 "Cells that see each other always get different colours, so every colour A cell is one of the two digits, and every colour B cell is the other.",
             ],
             result: &[
-                "A cell outside the group that sees both a colour A cell and a colour B cell sees both digits, so it can't be either of them.",
+                "A cell outside the cluster that sees both a colour A cell and a colour B cell sees both digits, so it can't be either of them.",
             ],
             roles: ("colour A", "colour B"),
         },
         SimpleColouring => Lesson {
             setup: &[
                 "Pick a digit, and find the rows, columns and boxes where it fits in exactly two cells. In each of them, call the two cells partners.",
-                "A cell can have a partner in its row, in its column and in its box, so partners join up into a group: from any cell of the group you can reach any other, one partner at a time.",
-                "Find a group of three or more cells.",
+                "A cell can have a partner in its row, in its column and in its box, so partners join up into a cluster: from any cell of the cluster you can reach any other, one partner at a time.",
+                "Find a cluster of three or more cells.",
             ],
             logic: &[
                 "Of two partners, exactly one is the digit.",
-                "Colour the group as in the Remote Pair: one cell A, its partners B, their partners A, and so on.",
+                "Colour the cluster as in the Remote Pair: one cell A, its partners B, their partners A, and so on.",
                 "Partners always get different colours, so either every colour A cell is the digit and no colour B cell is, or the other way round.",
             ],
             result: &[
-                "A cell outside the group that sees both a colour A cell and a colour B cell can't be the digit, because one of those two cells is the digit.",
+                "A cell outside the cluster that sees both a colour A cell and a colour B cell can't be the digit, because one of those two cells is the digit.",
                 "Also look for two cells of the same colour that see each other. That colour can't be the digit, or both cells would be, so remove the digit from every cell of that colour.",
             ],
             roles: ("colour A", "colour B"),
@@ -532,6 +532,23 @@ pub fn lesson(t: Technique) -> Lesson {
             ],
             result: &[
                 "Any cell outside the chain that sees both ends can't be the digit, just as in the Skyscraper, the Kite and the Crane, which are X-Chains of three links.",
+            ],
+            roles: ("ends", "chain"),
+        },
+        GroupedXChain => Lesson {
+            setup: &[
+                "Pick a digit. A group is every cell where the digit fits in one box and one row or column, when there are two or three of them.",
+                "A group counts as the digit when one of its cells is the digit, and as not the digit when none of them is.",
+                "Find a chain as in the X-Chain, except that a link may join a group in place of a single cell, and at least one group is in the chain. The first and last cells or groups of the chain are its ends.",
+            ],
+            logic: &[
+                "A strong link joins two cells or groups that between them are every cell where the digit fits in some row, column or box: if one of them isn't the digit, the other is.",
+                "A weak link joins two cells or groups where every cell of one sees every cell of the other: if one of them is the digit, the other isn't.",
+                "No cell is used twice, so the chain works as in the X-Chain: at least one of the two ends is the digit.",
+            ],
+            result: &[
+                "Any cell outside the chain that sees every cell of both ends can't be the digit.",
+                "A cell that sees only some cells of a group at an end keeps the digit, because the digit could be in a cell of the group that it doesn't see.",
             ],
             roles: ("ends", "chain"),
         },
@@ -683,6 +700,7 @@ pub fn gist(t: Technique) -> &'static str {
         WXYZWing => "a pivot and three cells fitting four digits, one loose",
         FinnedJellyfish => "a Jellyfish on four rows or columns, plus fins in one box",
         XChain => "one digit's strong and weak links, chained",
+        GroupedXChain => "an X-Chain whose links may also join groups of cells",
         XYChain => "a chain of cells that each fit only two digits",
         Aic => "strong and weak links across cells and digits",
         AlsXz => "two ALSs joined by a link digit",
@@ -796,10 +814,12 @@ mod tests {
     #[test]
     fn each_term_is_explained_where_the_path_first_meets_it() {
         // (words that use the term, what its first lesson must say)
-        let terms: [(&[&str], &str); 3] = [
+        let terms: [(&[&str], &str); 5] = [
             (&["see", "sees", "seeing"], "same row, column or box"),
             (&["als", "alss"], "almost locked set"),
             (&["strong"], "strong link"),
+            (&["cluster", "clusters"], "joined up"),
+            (&["group", "groups"], "one box and one row or column"),
         ];
         for (uses, says) in terms {
             let first = Technique::ALL.iter().find(|&&t| {

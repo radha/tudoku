@@ -31,7 +31,7 @@ hardest one the puzzle needs:
 | Medium | pointing, claiming, naked & hidden pairs and triples                                                    | ~22-27 |
 | Hard   | quads, X-Wing, Skyscraper, 2-String Kite, Crane, Empty Rectangle, XY-Wing, Unique and Hidden Rectangles | ~22-27 |
 | Master | Swordfish, Jellyfish, finned fish, XYZ/W/WXYZ-Wing, Remote Pair, Simple Colouring, BUG+1                | ~22-27 |
-| Zen    | X-Chain, XY-Chain, AIC, ALS-XZ, ALS-XY-Wing, Sue de Coq, Death Blossom                                  | ~22-27 |
+| Zen    | X-Chain, Grouped X-Chain, XY-Chain, AIC, ALS-XZ, ALS-XY-Wing, Sue de Coq, Death Blossom                 | ~22-27 |
 
 Every puzzle has exactly one solution (cells are removed from a random
 complete grid only while a solver confirms uniqueness) and can be finished
@@ -91,7 +91,7 @@ time.
 
 ### Strategies
 
-The tutor knows 40 strategies, easiest first within each level:
+The tutor knows 41 strategies, easiest first within each level:
 
 - **Easy:** full house, naked single, hidden single
 - **Medium:** pointing, claiming, naked pair, hidden pair, naked triple,
@@ -102,8 +102,8 @@ The tutor knows 40 strategies, easiest first within each level:
 - **Master:** Swordfish, XYZ-Wing, W-Wing, finned X-Wing, Remote Pair,
   Simple Colouring, BUG+1, Jellyfish, finned Swordfish, WXYZ-Wing,
   finned Jellyfish
-- **Zen:** X-Chain, XY-Chain, AIC, ALS-XZ, ALS-XY-Wing, Sue de Coq,
-  Death Blossom
+- **Zen:** X-Chain, Grouped X-Chain, XY-Chain, AIC, ALS-XZ, ALS-XY-Wing,
+  Sue de Coq, Death Blossom
 
 ## Library
 

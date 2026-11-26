@@ -10,8 +10,10 @@
 
 use super::{
     Cells, Grid, HOUSE_CELLS, Link, LinkKind, Mark, Pattern, Role, SEEN, Step, Technique, are,
-    cell_list, cells_in, digit_list, rc, sees,
+    cell_list, cells_in, digit_list, listing, rc, sees,
 };
+use std::collections::HashMap;
+
 use crate::sudoku::{CELLS, N, box_of_cell, col_of, row_of};
 
 /// The most links a chain may have. A chain starts and ends strong, so
@@ -47,6 +49,9 @@ struct Rules {
     in_cell: bool,
     /// Only the candidates of cells with two digits take part.
     bivalue_only: bool,
+    /// Nodes for a digit's two or three cells in one box and one row or
+    /// column, linked like single cells: Grouped X-Chain.
+    groups: bool,
 }
 
 /// One digit: pairs in houses, and cells that see each other.
@@ -55,6 +60,13 @@ const X_CHAIN: Rules = Rules {
     bivalue: false,
     in_cell: false,
     bivalue_only: false,
+    groups: false,
+};
+
+/// An X-Chain whose links may also join groups.
+const GROUPED_X_CHAIN: Rules = Rules {
+    groups: true,
+    ..X_CHAIN
 };
 
 /// Cells with two digits: in on one, out on the other.
@@ -63,6 +75,7 @@ const XY_CHAIN: Rules = Rules {
     bivalue: true,
     in_cell: false,
     bivalue_only: true,
+    groups: false,
 };
 
 const AIC: Rules = Rules {
@@ -70,11 +83,11 @@ const AIC: Rules = Rules {
     bivalue: true,
     in_cell: true,
     bivalue_only: false,
+    groups: false,
 };
 
 /// A node beyond the candidates: `digit` in one of `cells`, true when one
 /// of them is the digit. Its id is `NODES` plus its index in `extras`.
-#[allow(dead_code)] // built by Grouped X-Chain and AIC with ALS (Tasks 3 and 5)
 struct Extra {
     cells: Cells,
     digit: u8,
@@ -93,6 +106,23 @@ struct Graph<'a> {
     all_spots: [Cells; 10],
     /// The nodes after the candidates.
     extras: Vec<Extra>,
+    /// Every node's links, worked out once when there are extras; without
+    /// them, a candidate's links come straight from the board.
+    links: Option<Links>,
+}
+
+/// The strong and weak links of each node, by id.
+struct Links {
+    strong: Vec<Vec<Node>>,
+    weak: Vec<Vec<Node>>,
+}
+
+/// A chain's node as a step shows it: its cells, its digit, and the cell
+/// where its links meet it.
+struct View {
+    cells: Vec<usize>,
+    digit: u8,
+    at: usize,
 }
 
 /// A chain found: its candidates from end to end, and what it removes.
@@ -122,14 +152,109 @@ impl<'a> Graph<'a> {
             }
             spots
         };
-        Graph {
+        let mut graph = Graph {
             grid,
             rules,
             spots: spread(&cands),
             all_spots: spread(&grid.cands),
             cands,
             extras: Vec::new(),
+            links: None,
+        };
+        if rules.groups {
+            graph.add_groups();
         }
+        if !graph.extras.is_empty() {
+            graph.links = Some(graph.link_all());
+        }
+        graph
+    }
+
+    /// A node for each box-row and box-column crossing where a digit takes
+    /// part in two or three cells.
+    fn add_groups(&mut self) {
+        for d in 1..=9u8 {
+            let spots = self.spots[usize::from(d)];
+            for b in 0..N {
+                let in_box = HOUSE_CELLS[2 * N + b];
+                let (r0, c0) = (b / 3 * 3, b % 3 * 3);
+                for line in (r0..r0 + 3).chain((c0..c0 + 3).map(|c| N + c)) {
+                    let cells = spots & in_box & HOUSE_CELLS[line];
+                    if cells.count_ones() >= 2 {
+                        self.extras.push(Extra { cells, digit: d });
+                    }
+                }
+            }
+        }
+    }
+
+    /// The node for `digit` in exactly `cells`, if there is one.
+    fn node_for(
+        &self,
+        cells: Cells,
+        digit: u8,
+        index: &HashMap<(Cells, u8), Node>,
+    ) -> Option<Node> {
+        if cells.count_ones() == 1 {
+            let c = cells.trailing_zeros() as usize;
+            (self.cands[c] & (1 << digit) != 0).then(|| node(c, digit))
+        } else {
+            index.get(&(cells, digit)).copied()
+        }
+    }
+
+    /// Every node's links: a candidate's as the board gives them, then
+    /// those to and between extras. A strong link joins two nodes that
+    /// share no cell and are, between them, every cell where the digit
+    /// takes part in a row, column or box. A weak link joins two nodes of
+    /// one digit that share no cell, every cell of one seeing every cell
+    /// of the other.
+    fn link_all(&self) -> Links {
+        let total = self.len();
+        let index: HashMap<(Cells, u8), Node> = self
+            .extras
+            .iter()
+            .enumerate()
+            .map(|(i, x)| ((x.cells, x.digit), NODES + i))
+            .collect();
+        let mut strong = vec![Vec::new(); total];
+        let mut weak = vec![Vec::new(); total];
+        let mut out = Vec::new();
+        for n in 0..total {
+            if n < NODES && self.cands[cell_of(n)] & (1 << digit_of(n)) == 0 {
+                continue;
+            }
+            let (cells, d) = (self.cells(n), self.digit(n));
+            let du = usize::from(d);
+            if n < NODES {
+                self.strong(n, &mut out);
+                strong[n].extend_from_slice(&out);
+            }
+            if self.rules.conjugates {
+                for h in (0..HOUSE_CELLS.len()).filter(|&h| cells & !HOUSE_CELLS[h] == 0) {
+                    let rest = self.spots[du] & HOUSE_CELLS[h] & !cells;
+                    if let Some(m) = self.node_for(rest, d, &index)
+                        && (n >= NODES || m >= NODES)
+                        && !strong[n].contains(&m)
+                    {
+                        strong[n].push(m);
+                    }
+                }
+            }
+            let seers = cells_in(cells).fold(!0, |s, c| s & SEEN[c]);
+            if n < NODES {
+                self.weak(n, &mut out);
+                weak[n].extend_from_slice(&out);
+            } else {
+                weak[n].extend(cells_in(seers & self.spots[du] & !cells).map(|p| node(p, d)));
+            }
+            for (i, x) in self.extras.iter().enumerate() {
+                if NODES + i != n && x.digit == d && x.cells & cells == 0 && x.cells & !seers == 0 {
+                    weak[n].push(NODES + i);
+                }
+            }
+        }
+        Links { strong, weak }
     }
 
     /// How many node ids there are: the candidates, then the extras.
@@ -159,6 +284,10 @@ impl<'a> Graph<'a> {
     /// cell that sees `n`'s, then `n`'s cell's other digits.
     fn weak(&self, n: Node, out: &mut Vec<Node>) {
         out.clear();
+        if let Some(links) = &self.links {
+            out.extend_from_slice(&links.weak[n]);
+            return;
+        }
         if n < NODES {
             let (c, d) = (cell_of(n), digit_of(n));
             out.extend(cells_in(SEEN[c] & self.spots[usize::from(d)]).map(|p| node(p, d)));
@@ -176,6 +305,10 @@ impl<'a> Graph<'a> {
     /// pair as a row and a box, so one may come twice.
     fn strong(&self, n: Node, out: &mut Vec<Node>) {
         out.clear();
+        if let Some(links) = &self.links {
+            out.extend_from_slice(&links.strong[n]);
+            return;
+        }
         if n >= NODES {
             return;
         }
@@ -289,6 +422,20 @@ impl<'a> Graph<'a> {
         nodes.reverse();
         debug_assert_eq!(nodes[0], start);
         let repeats = (1..nodes.len()).any(|i| nodes[..i].contains(&nodes[i]));
+        // A chain with groups is a Grouped X-Chain only if it uses one, and
+        // never uses a cell twice.
+        if self.rules.groups {
+            let mut used: Cells = 0;
+            for &n in &nodes {
+                if used & self.cells(n) != 0 {
+                    return None;
+                }
+                used |= self.cells(n);
+            }
+            if nodes.iter().all(|&n| n < NODES) {
+                return None;
+            }
+        }
         let hits_itself = removals.iter().any(|&(c, mask)| {
             nodes
                 .iter()
@@ -454,6 +601,11 @@ impl Grid {
         self.chain_step(Technique::XChain, X_CHAIN)
     }
 
+    /// The shortest chain on one digit that uses a group.
+    pub(super) fn grouped_x_chain(&self) -> Option<Step> {
+        self.chain_step(Technique::GroupedXChain, GROUPED_X_CHAIN)
+    }
+
     /// The shortest chain through cells with two digits.
     pub(super) fn xy_chain(&self) -> Option<Step> {
         self.chain_step(Technique::XYChain, XY_CHAIN)
@@ -465,16 +617,38 @@ impl Grid {
     }
 
     fn chain_step(&self, technique: Technique, rules: Rules) -> Option<Step> {
-        let Found { nodes, removals } = Graph::new(self, rules).shortest()?;
-        let one_digit = technique == Technique::XChain;
-        let pairs: Vec<(usize, u8)> = nodes.iter().map(|&n| (cell_of(n), digit_of(n))).collect();
-        let (first, last) = (pairs[0], pairs[pairs.len() - 1]);
-        let links = pairs
+        let graph = Graph::new(self, rules);
+        let Found { nodes, removals } = graph.shortest()?;
+        let one_digit = matches!(technique, Technique::XChain | Technique::GroupedXChain);
+        // A link meets a node of several cells at the one nearest the node
+        // before it (the first node: nearest the second).
+        let distance =
+            |a: usize, b: usize| row_of(a).abs_diff(row_of(b)) + col_of(a).abs_diff(col_of(b));
+        let mut views: Vec<View> = Vec::with_capacity(nodes.len());
+        for (i, &n) in nodes.iter().enumerate() {
+            let cells: Vec<usize> = cells_in(graph.cells(n)).collect();
+            let toward = if i == 0 {
+                cells_in(graph.cells(nodes[1])).next().unwrap_or(cells[0])
+            } else {
+                views[i - 1].at
+            };
+            let at = *cells
+                .iter()
+                .min_by_key(|&&c| distance(c, toward))
+                .unwrap_or(&cells[0]);
+            views.push(View {
+                cells,
+                digit: graph.digit(n),
+                at,
+            });
+        }
+        let (first, last) = (&views[0], &views[views.len() - 1]);
+        let links = views
             .windows(2)
             .enumerate()
             .map(|(i, w)| Link {
-                from: w[0],
-                to: w[1],
+                from: (w[0].at, w[0].digit),
+                to: (w[1].at, w[1].digit),
                 kind: if i % 2 == 0 {
                     LinkKind::Strong
                 } else {
@@ -482,30 +656,40 @@ impl Grid {
                 },
             })
             .collect();
-        let mark = |(cell, digit), role| Mark { cell, digit, role };
-        let mut marks = vec![mark(first, Role::Key), mark(last, Role::Key)];
-        marks.extend(
-            pairs[1..pairs.len() - 1]
+        let mark = |v: &View, role| -> Vec<Mark> {
+            v.cells
                 .iter()
-                .map(|&p| mark(p, Role::Other)),
-        );
+                .map(|&cell| Mark {
+                    cell,
+                    digit: v.digit,
+                    role,
+                })
+                .collect()
+        };
+        let mut marks = mark(first, Role::Key);
+        marks.extend(mark(last, Role::Key));
+        for v in &views[1..views.len() - 1] {
+            marks.extend(mark(v, Role::Other));
+        }
         let mut cells = Vec::new();
         if !one_digit {
-            for &(c, _) in &pairs {
-                if !cells.contains(&c) {
-                    cells.push(c);
+            for v in &views {
+                for &c in &v.cells {
+                    if !cells.contains(&c) {
+                        cells.push(c);
+                    }
                 }
             }
         }
         let why = self.why(|| {
             format!(
                 "{} {}",
-                walk(&pairs, one_digit),
+                walk(&views, one_digit),
                 conclusion(first, last, &removals)
             )
         });
         let pattern = self.pattern(|| Pattern {
-            digit: one_digit.then_some(first.1),
+            digit: one_digit.then_some(first.digit),
             cells,
             marks,
             links,
@@ -515,41 +699,67 @@ impl Grid {
     }
 }
 
+/// A node being the digit, or not: "r1c6 is", "r1c5 or r1c6 is",
+/// "r1c5 and r1c6 aren't".
+fn phrase(v: &View, true_: bool) -> String {
+    match (&v.cells[..], true_) {
+        ([c], true) => format!("{} is", rc(*c)),
+        ([c], false) => format!("{} isn't", rc(*c)),
+        (cells, true) => format!("{} is", either(cells)),
+        (cells, false) => format!("{} aren't", cell_list(cells)),
+    }
+}
+
+/// Cells as one of them: "r1c6", "r1c5 or r1c6".
+fn either(cells: &[usize]) -> String {
+    listing(cells.iter().map(|&c| rc(c)), "or")
+}
+
 /// The chain read from its first end: "If r1c1 isn't 4, r1c6 is, so r4c6
 /// isn't, so ...". On one digit the digit is named only once.
-fn walk(chain: &[(usize, u8)], one_digit: bool) -> String {
-    let (a, x) = chain[0];
+fn walk(chain: &[View], one_digit: bool) -> String {
+    let first = &chain[0];
     let steps: Vec<String> = chain
         .windows(2)
         .enumerate()
         .map(|(i, w)| {
-            let ((from, _), (cell, d)) = (w[0], w[1]);
-            let is = if i % 2 == 0 { "is" } else { "isn't" };
-            if cell == from {
+            let (from, to) = (&w[0], &w[1]);
+            let d = to.digit;
+            if to.cells.len() == 1 && to.cells == from.cells {
                 if i % 2 == 0 {
                     format!("it's {d}")
                 } else {
                     format!("it isn't {d}")
                 }
             } else if one_digit {
-                format!("{} {is}", rc(cell))
+                phrase(to, i % 2 == 0)
             } else {
-                format!("{} {is} {d}", rc(cell))
+                format!("{} {d}", phrase(to, i % 2 == 0))
             }
         })
         .collect();
-    format!("If {} isn't {x}, {}.", rc(a), steps.join(", so "))
+    format!(
+        "If {} {}, {}.",
+        phrase(first, false),
+        first.digit,
+        steps.join(", so ")
+    )
 }
 
 /// Why the chain's removals follow from one of its ends being true.
-fn conclusion(first: (usize, u8), last: (usize, u8), removals: &[(usize, u16)]) -> String {
-    let ((a, x), (b, y)) = (first, last);
+fn conclusion(first: &View, last: &View, removals: &[(usize, u16)]) -> String {
+    let (x, y) = (first.digit, last.digit);
     if x == y {
         let targets: Vec<usize> = removals.iter().map(|&(c, _)| c).collect();
+        let both = if first.cells.len() + last.cells.len() == 2 {
+            "both"
+        } else {
+            "all of them"
+        };
         return format!(
-            "So {} or {} is {x}, and {} {} both, so {} {x}.",
-            rc(a),
-            rc(b),
+            "So {} or {} is {x}, and {} {} {both}, so {} {x}.",
+            either(&first.cells),
+            either(&last.cells),
             cell_list(&targets),
             if targets.len() == 1 { "sees" } else { "see" },
             if targets.len() == 1 {
@@ -560,6 +770,7 @@ fn conclusion(first: (usize, u8), last: (usize, u8), removals: &[(usize, u16)]) 
         );
     }
     // Each end is its own digit, or sees the other end being its digit.
+    let (a, b) = (first.at, last.at);
     let cuts: Vec<String> = removals
         .iter()
         .map(|&(c, _)| {
@@ -581,7 +792,7 @@ fn conclusion(first: (usize, u8), last: (usize, u8), removals: &[(usize, u16)]) 
 
 #[cfg(test)]
 mod tests {
-    use super::MAX_LINKS;
+    use super::{Graph, MAX_LINKS};
     use crate::logic::testing::{dealt_states, removals, staged};
     use crate::logic::{LinkKind, Role, Step, Technique};
     use crate::sudoku::idx;
@@ -699,6 +910,75 @@ mod tests {
         assert_eq!(marked(&step, Role::Key), ends(&step));
         assert_eq!(marked(&step, Role::Other).len(), 4);
         assert_eq!(removals(Some(step)), [(idx(2, 2), 1 << D)]);
+    }
+
+    #[test]
+    fn grouped_x_chain_through_a_group() {
+        // On 4: row 1 fits it at r1c1 and the group r1c5, r1c6 (box 2).
+        // r3c4 sees both group cells (box 2). Column 4 fits 4 only at r3c4
+        // and r8c4. If r1c1 isn't 4 the group holds it, so r3c4 isn't and
+        // r8c4 is: r1c1 or r8c4 is 4, and r8c1 sees both. r6c1 and r8c9
+        // keep column 1 and row 8 from pairing, so no plain X-Chain exists.
+        const D: u8 = 4;
+        // Each cell's other digit fits nowhere else, so it links nothing.
+        let grid = staged(&[
+            (idx(0, 0), &[D, 1]),
+            (idx(0, 4), &[D, 2]),
+            (idx(0, 5), &[D, 3]),
+            (idx(2, 3), &[D, 5]),
+            (idx(7, 3), &[D, 6]),
+            (idx(7, 0), &[D, 7]),
+            (idx(5, 0), &[D, 8]),
+            (idx(7, 8), &[D, 9]),
+        ]);
+        assert_eq!(grid.x_chain(), None);
+        let step = grid.grouped_x_chain().unwrap();
+        assert_eq!(step.technique, Technique::GroupedXChain);
+        assert_eq!(step.pattern.digit, Some(D));
+        assert_eq!(kinds(&step), [S, W, S]);
+        // Both cells of the group are marked.
+        assert!(marked(&step, Role::Other).contains(&(idx(0, 4), D)));
+        assert!(marked(&step, Role::Other).contains(&(idx(0, 5), D)));
+        assert_eq!(removals(Some(step)), [(idx(7, 0), 1 << D)]);
+    }
+
+    #[test]
+    fn grouped_x_chain_needs_a_group() {
+        // A Skyscraper on 4: columns 1 and 5 pair it at r1c1, r7c1 and
+        // r2c5, r7c5, and r2c2 sees both tops. No box holds two cells of
+        // 4 in one row or column, so there is no group: an X-Chain, not a
+        // Grouped X-Chain.
+        const D: u8 = 4;
+        let grid = staged(&[
+            (idx(0, 0), &[D]),
+            (idx(6, 0), &[D]),
+            (idx(1, 4), &[D]),
+            (idx(6, 4), &[D]),
+            (idx(1, 1), &[D]),
+        ]);
+        assert!(grid.x_chain().is_some());
+        assert_eq!(grid.grouped_x_chain(), None);
+    }
+
+    #[test]
+    fn grouped_x_chain_clears_only_cells_seeing_all_of_a_group_end() {
+        // Ends: the group r1c5, r1c6 and r6c4. r2c4 sees all three (box
+        // 2 and column 4) and loses 4; r5c5 sees r6c4 (box 5) and r1c5
+        // (column 5) but not r1c6, so it keeps 4.
+        const D: u8 = 4;
+        let grid = staged(&[
+            (idx(0, 4), &[D]),
+            (idx(0, 5), &[D]),
+            (idx(5, 3), &[D]),
+            (idx(1, 3), &[D]),
+            (idx(4, 4), &[D]),
+        ]);
+        let graph = Graph::new(&grid, super::GROUPED_X_CHAIN);
+        let group = (0..graph.len())
+            .find(|&n| graph.cells(n) == (1 << idx(0, 4)) | (1 << idx(0, 5)))
+            .expect("the group is a node");
+        let end = super::node(idx(5, 3), D);
+        assert_eq!(graph.removals(group, end), [(idx(1, 3), 1 << D)]);
     }
 
     #[test]
@@ -846,7 +1126,12 @@ mod tests {
     fn chains_never_exceed_eleven_links() {
         let mut longest = 0;
         dealt_states(|grid, _, _| {
-            for t in [Technique::XChain, Technique::XYChain, Technique::Aic] {
+            for t in [
+                Technique::XChain,
+                Technique::GroupedXChain,
+                Technique::XYChain,
+                Technique::Aic,
+            ] {
                 if let Some(step) = grid.find(t) {
                     longest = longest.max(step.pattern.links.len());
                 }

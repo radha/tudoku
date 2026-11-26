@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn columns_hold_every_technique_once_by_level() {
         let counts: Vec<usize> = Difficulty::ALL.iter().map(|&d| column(d).len()).collect();
-        assert_eq!(counts, [3, 6, 13, 11, 7]);
+        assert_eq!(counts, [3, 6, 13, 11, 8]);
         let all: Vec<Technique> = Difficulty::ALL
             .iter()
             .flat_map(|&d| column(d).iter().copied())
@@ -122,6 +122,6 @@ mod tests {
     fn places_count_from_one() {
         assert_eq!(place(FullHouse), 1);
         assert_eq!(place(Skyscraper), 13);
-        assert_eq!(place(DeathBlossom), 40);
+        assert_eq!(place(DeathBlossom), 41);
     }
 }
