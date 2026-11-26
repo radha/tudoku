@@ -1,0 +1,16 @@
+[package]
+name = "strategy-coverage-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# A standalone throwaway, not a workspace member: the reference counts for
+# docs/superpowers/specs/2026-11-26-four-strategies-design.md.
+[workspace]
+
+[dependencies]
+tudoku-core = { path = "../../../../core", default-features = false }
+rand = "0.10.4"
+
+[profile.release]
+opt-level = 3
