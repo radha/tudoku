@@ -1,8 +1,10 @@
 //! What each strategy is, in three stages: the text beside the worked
 //! example. A lesson's steps come in the order the example lights them:
 //! the setup (what to look at), the logic (why it works) and the result
-//! (what it settles). Each step is one short sentence in plain words,
-//! and the roles name what the chip colours on the example stand for.
+//! (what it settles). Each step is one idea in full sentences, and a
+//! stage has as many steps as clarity needs: the apps scroll them. The
+//! roles name what the chip colours on the example stand for, in the
+//! words the steps use.
 
 use crate::logic::Technique;
 
@@ -41,415 +43,596 @@ impl Lesson {
     }
 }
 
+/// The lessons, in the order of `Technique::ALL`: a graded path. Each one
+/// explains what is new in its strategy and takes the earlier ones as
+/// read, and a term is explained in the first lesson that uses it.
 pub fn lesson(t: Technique) -> Lesson {
     use Technique::*;
     match t {
         FullHouse => Lesson {
-            setup: &["Find a row, column or box with just one empty cell."],
-            logic: &["Only one digit is missing from it."],
-            result: &["That digit goes in the empty cell."],
+            setup: &["Find a row, column or box with only one empty cell."],
+            logic: &[
+                "Its other eight cells are filled, so exactly one of the nine digits is missing from it.",
+            ],
+            result: &["The missing digit goes in the empty cell."],
             roles: ("", ""),
         },
         NakedSingle => Lesson {
             setup: &["Pick an empty cell."],
-            logic: &["Rule out every digit already in its row, column or box."],
-            result: &["If only one digit is left, it goes there."],
+            logic: &[
+                "A cell sees every other cell in the same row, column or box.",
+                "The cell can't be any digit already placed in a cell it sees, so rule those digits out.",
+                "The digits left are the ones that still fit the cell.",
+            ],
+            result: &["If only one digit still fits, it goes in the cell."],
             roles: ("", ""),
         },
         HiddenSingle => Lesson {
             setup: &["Pick a row, column or box, and a digit it still needs."],
-            logic: &["Rule out each empty cell whose row, column or box already has that digit."],
-            result: &["If only one cell is left, the digit goes there."],
+            logic: &[
+                "The digit can't go in an empty cell that sees a cell already holding it, so rule those cells out.",
+                "The row, column or box must still hold the digit in one of the cells left.",
+            ],
+            result: &[
+                "If only one cell is left, the digit goes there, even if other digits also fit that cell.",
+            ],
             roles: ("", ""),
         },
         Pointing => Lesson {
-            setup: &["Pick a box, and find the cells where a digit fits in it."],
-            logic: &[
-                "If they all sit in one row or column, the digit must go in one of those cells.",
+            setup: &[
+                "Pick a box and a digit it still needs.",
+                "Find the cells of the box where the digit fits, and check that they all lie in one row or one column.",
             ],
-            result: &["So the rest of that row or column can't be the digit."],
+            logic: &[
+                "The box must hold the digit in one of the cells where it fits.",
+                "Those cells all lie in that row or column, so whichever of them holds the digit, the row or column gets its copy of the digit there, inside the box.",
+            ],
+            result: &["No other cell of that row or column, outside the box, can be the digit."],
             roles: ("where it fits", ""),
         },
         Claiming => Lesson {
-            setup: &["Pick a row or column, and find the cells where a digit fits in it."],
-            logic: &["If they all sit in one box, the digit must go in one of those cells."],
-            result: &["So the rest of that box can't be the digit."],
+            setup: &[
+                "Pick a row or column and a digit it still needs.",
+                "Find the cells of the row or column where the digit fits, and check that they all lie in one box.",
+            ],
+            logic: &[
+                "The row or column must hold the digit in one of the cells where it fits.",
+                "Those cells all lie in that box, so whichever of them holds the digit, the box gets its copy of the digit there, inside the row or column.",
+            ],
+            result: &["No other cell of that box, outside the row or column, can be the digit."],
             roles: ("where it fits", ""),
         },
         NakedPair => Lesson {
-            setup: &["Find two cells in a row, column or box where only the same two digits fit."],
-            logic: &["Those two digits must fill those two cells, one each."],
-            result: &["So no other cell there can be either digit."],
+            setup: &[
+                "Find two cells in one row, column or box where only the same two digits fit.",
+            ],
+            logic: &[
+                "Each of the two cells must be one of the two digits, and the two cells can't be the same digit.",
+                "So the pair uses up both digits: one cell is one digit, and the other cell is the other.",
+            ],
+            result: &["No other cell in that row, column or box can be either digit."],
             roles: ("the pair", ""),
         },
         HiddenPair => Lesson {
             setup: &[
-                "In a row, column or box, find two digits that fit in only the same two cells.",
+                "In a row, column or box, find two digits that fit only in the same two cells.",
             ],
-            logic: &["Those two cells must hold those two digits, one each."],
-            result: &["So they can't hold any other digit."],
+            logic: &[
+                "Each of the two digits must go in one of those two cells, and the two digits can't share a cell.",
+                "So the pair fills both cells: one cell gets one digit, and the other cell gets the other.",
+            ],
+            result: &[
+                "Neither cell can be any digit outside the pair, so remove their other digits.",
+            ],
             roles: ("the pair", ""),
         },
         NakedTriple => Lesson {
             setup: &[
-                "Find three cells in a row, column or box where only three digits fit between them.",
+                "Find three cells in one row, column or box that between them fit only three digits.",
             ],
             logic: &[
-                "Some of the cells may fit just two of them.",
-                "Those three digits must fill those three cells.",
+                "Each of the cells fits two or three of those digits; a cell doesn't have to fit all three.",
+                "The three cells need three different digits, and only those three digits fit them.",
+                "So the triple uses up all three digits, one in each cell.",
             ],
-            result: &["So no other cell there can be any of them."],
+            result: &["No other cell in that row, column or box can be any of the three digits."],
             roles: ("the triple", ""),
         },
         HiddenTriple => Lesson {
             setup: &[
-                "In a row, column or box, find three digits that fit in only the same three cells.",
+                "In a row, column or box, find three digits that between them fit in only three cells.",
             ],
             logic: &[
-                "Some of the digits may fit in just two of them.",
-                "Those cells must hold those three digits.",
+                "Each of the digits fits in two or three of those cells; a digit doesn't have to fit all three.",
+                "Each of the three digits must go in one of the three cells, and no two of the digits can share a cell.",
+                "So the triple fills all three cells, one digit in each.",
             ],
-            result: &["So they can't hold any other digit."],
+            result: &[
+                "Those three cells can't be any digit outside the triple, so remove their other digits.",
+            ],
             roles: ("the triple", ""),
         },
         NakedQuad => Lesson {
             setup: &[
-                "Find four cells in a row, column or box where only four digits fit between them.",
+                "Find four cells in one row, column or box that between them fit only four digits.",
             ],
             logic: &[
-                "Some of the cells may fit just two or three of them.",
-                "Those four digits must fill those four cells.",
+                "Each of the cells fits two, three or four of those digits; a cell doesn't have to fit all four.",
+                "The four cells need four different digits, and only those four digits fit them.",
+                "So the quad uses up all four digits, one in each cell.",
             ],
-            result: &["So no other cell there can be any of them."],
+            result: &["No other cell in that row, column or box can be any of the four digits."],
             roles: ("the quad", ""),
         },
         HiddenQuad => Lesson {
             setup: &[
-                "In a row, column or box, find four digits that fit in only the same four cells.",
+                "In a row, column or box, find four digits that between them fit in only four cells.",
             ],
             logic: &[
-                "Some of the digits may fit in just two or three of them.",
-                "Those cells must hold those four digits.",
+                "Each of the digits fits in two, three or four of those cells; a digit doesn't have to fit all four.",
+                "Each of the four digits must go in one of the four cells, and no two of the digits can share a cell.",
+                "So the quad fills all four cells, one digit in each.",
             ],
-            result: &["So they can't hold any other digit."],
+            result: &[
+                "Those four cells can't be any digit outside the quad, so remove their other digits.",
+            ],
             roles: ("the quad", ""),
         },
         XWing => Lesson {
-            setup: &["Find two rows where a digit fits in only two cells each."],
-            logic: &[
-                "If those cells line up in the same two columns, they make a rectangle.",
-                "The digit takes opposite corners, so each column gets it in one of these rows.",
-                "So the rest of those columns can't be the digit.",
+            setup: &[
+                "Find two rows where a digit fits in exactly two cells each.",
+                "Check that the two rows' cells lie in the same two columns. Then the four cells are the corners of a rectangle.",
             ],
-            result: &["It works the same with rows and columns swapped."],
+            logic: &[
+                "Each row must hold the digit in one of its two corners.",
+                "If the top row has the digit in the left column, the bottom row can't also have it in the left column, so it has it in the right column.",
+                "If the top row has the digit in the right column, the bottom row has it in the left column, for the same reason.",
+                "Either way, the digit fills two opposite corners, so each of the two columns has its copy of the digit in one of the two rows.",
+            ],
+            result: &[
+                "No other cell in those two columns, outside the two rows, can be the digit.",
+                "It works the same with rows and columns swapped: two columns where a digit fits only in the same two rows clear it from the rest of those rows.",
+            ],
             roles: ("corners", ""),
         },
         Skyscraper => Lesson {
-            setup: &["Find two rows or two columns where a digit fits in only two cells each."],
-            logic: &[
-                "One end of each lines up across them: the base. They can't both be the digit.",
-                "So at least one of the other ends, the tops, is the digit.",
+            setup: &[
+                "Find two rows where a digit fits in exactly two cells each.",
+                "One cell of the first row and one cell of the second row must lie in the same column: those two cells are the base. The other two cells are the tops, and they must not share a column, or the four cells would be an X-Wing.",
             ],
-            result: &["Any cell that sees both tops can't be it."],
-            roles: ("top", "base"),
+            logic: &[
+                "The two base cells share a column, so at most one of them is the digit.",
+                "In each row, if the base cell isn't the digit, the top is, because the row must hold the digit in one of its two cells.",
+                "At least one base cell isn't the digit, so at least one of the tops is.",
+            ],
+            result: &[
+                "Any cell that sees both tops can't be the digit.",
+                "It works the same with rows and columns swapped: two columns, with a base whose two cells share a row.",
+            ],
+            roles: ("tops", "base"),
         },
         TwoStringKite => Lesson {
-            setup: &["Find a row and a column where a digit fits in only two cells each."],
-            logic: &[
-                "One end of each sits in the same box: the knot. They can't both be the digit.",
-                "So one of the two far ends is the digit.",
+            setup: &[
+                "Find a row and a column where a digit fits in exactly two cells each.",
+                "One of the row's two cells and one of the column's two cells must lie in the same box, without being the same cell: those two cells are the knot. The other two cells are the ends.",
             ],
-            result: &["Any cell that sees both far ends can't be it."],
-            roles: ("end", "knot"),
+            logic: &[
+                "The two knot cells share a box, so at most one of them is the digit.",
+                "If the row's knot cell isn't the digit, the row's end is. If the column's knot cell isn't the digit, the column's end is.",
+                "At least one knot cell isn't the digit, so at least one of the ends is.",
+            ],
+            result: &["Any cell that sees both ends can't be the digit."],
+            roles: ("ends", "knot"),
         },
         Crane => Lesson {
             setup: &[
-                "Find a box and a row or column outside it where a digit fits in only two cells each.",
+                "Find a box where a digit fits in exactly two cells.",
+                "Then find a row that doesn't pass through the box, where the digit also fits in exactly two cells.",
+                "One of the box's two cells must share a column with one of the row's two cells: those two cells are the link. The other two cells are the ends.",
             ],
             logic: &[
-                "One end of each sits in the same row or column: the link. They can't both be the digit.",
-                "So one of the two far ends is the digit.",
+                "The two link cells share a column, so at most one of them is the digit.",
+                "If the box's link cell isn't the digit, the box's end is. If the row's link cell isn't the digit, the row's end is.",
+                "At least one link cell isn't the digit, so at least one of the ends is.",
             ],
-            result: &["Any cell that sees both far ends can't be it."],
-            roles: ("end", "link"),
+            result: &[
+                "Any cell that sees both ends can't be the digit.",
+                "It works the same with a column in place of the row: then the two link cells share a row.",
+            ],
+            roles: ("ends", "link"),
         },
         EmptyRectangle => Lesson {
-            setup: &["In a box, find a digit whose spots all lie in one row and one column of it."],
+            setup: &[
+                "Find a box where a digit fits only in the cells of one row and one column of the box. Call them the box's row and the box's column.",
+                "The digit must fit somewhere in the box's row outside the box's column, and somewhere in the box's column outside the box's row.",
+                "The box's other four cells, where the digit doesn't fit, form the empty rectangle that names the pattern.",
+                "Outside the box, find a column that doesn't pass through it, where the digit fits in exactly two cells: one in the box's row, and one outside the box's three rows. These two cells are the pair.",
+            ],
             logic: &[
-                "Outside the box, find a column where it fits in only two cells, one in that row. (Or a row, with one in that column.)",
-                "If that one is the digit, the box's row can't be, so the box's digit is in its column.",
+                "If the pair's cell in the box's row is the digit, no cell of the box in that row can be the digit, so the box has its digit in the box's column.",
+                "In that case the box's column has its digit inside the box, so no cell of that column outside the box can be the digit.",
+                "If instead the pair's other cell is the digit, no other cell in that cell's row can be the digit.",
+                "One of the pair's two cells is the digit, so one of these two cases holds.",
             ],
             result: &[
-                "If the pair's other cell is the digit, it sees the cell where its row meets that column, outside the box. Either way, that cell can't be it.",
+                "So the cell where the row of the pair's other cell meets the box's column can't be the digit.",
+                "The same works with a row in place of the column: a row that doesn't pass through the box, with one of its two cells in the box's column and the other outside the box's three columns. Then the cell where the other cell's column meets the box's row can't be the digit.",
             ],
-            roles: ("pair", "box"),
+            roles: ("the pair", "the box"),
         },
         XYWing => Lesson {
-            setup: &["Find a cell where only two digits fit: the pivot."],
-            logic: &[
-                "Find two cells it sees where only two digits fit: the pincers.",
-                "Each shares a different digit with the pivot, and both share a third.",
-                "Whichever digit the pivot is, one pincer is the third digit.",
+            setup: &[
+                "Find a cell where only two digits fit: the pivot. Call the pivot's digits X and Y.",
+                "Find two cells that the pivot sees, the pincers, where only two digits fit each: X and a third digit, Z, in one pincer, and Y and Z in the other. The pincers don't need to see each other.",
             ],
-            result: &["So any cell that sees both pincers can't be it."],
+            logic: &[
+                "If the pivot is X, the pincer with X sees it, so that pincer can't be X and must be Z.",
+                "If the pivot is Y, the pincer with Y can't be Y, for the same reason, so it must be Z.",
+                "The pivot is X or Y, so either way one of the pincers is Z.",
+            ],
+            result: &["Any cell that sees both pincers can't be Z."],
             roles: ("third digit", "pivot's digits"),
         },
-        Swordfish => Lesson {
-            setup: &["Find three rows where a digit fits in only two or three cells each."],
-            logic: &[
-                "If those cells all fall in the same three columns, each row puts the digit in a different one of them.",
-                "So the rest of those columns can't be the digit.",
-            ],
-            result: &["It works the same with rows and columns swapped."],
-            roles: ("where it fits", ""),
-        },
-        XYZWing => Lesson {
-            setup: &["Find a cell where only three digits fit: the pivot."],
-            logic: &[
-                "Find two cells it sees where only two of its digits fit: the pincers.",
-                "The pincers share just one digit.",
-                "Whatever the pivot is, it or a pincer is that digit.",
-            ],
-            result: &["So any cell that sees all three can't be it."],
-            roles: ("shared digit", "other digits"),
-        },
-        WWing => Lesson {
+        UniqueRectangle1 => Lesson {
             setup: &[
-                "Find two cells that don't see each other, with only the same two digits: the ends.",
+                "Find four empty cells at the corners of a rectangle: in two rows, two columns and exactly two boxes.",
+                "Three of the corners fit only the same two digits: they are the floor. The fourth corner fits those two digits and at least one more.",
             ],
             logic: &[
-                "Pick one digit, the bridge. Find a house where it fits in just two cells, one seeing each end.",
-                "If an end is the bridge, the house cell it sees isn't, so the other is, and the far end isn't.",
-                "Then the far end is the other digit; if neither is the bridge, both are.",
-            ],
-            result: &["Any cell that sees both ends can't be the other digit."],
-            roles: ("other digit", "bridge"),
-        },
-        SimpleColouring => Lesson {
-            setup: &[
-                "Pairs: houses where a digit fits only two cells. Pairs sharing a cell make a chain of 3+ cells.",
-            ],
-            logic: &[
-                "Each pair holds it once, so colour the chain A, B, A, B: one colour is all the digit, the other none.",
-                "Trap: a cell outside the chain seeing an A and a B sees the digit either way. So it isn't the digit.",
+                "Suppose each of the four corners held one of those two digits. Two corners in the same row or column can't match, so each row, column and box with two corners would hold one of each digit.",
+                "Swapping the two digits in all four corners would then leave every row, column and box correct, and give the puzzle a second solution.",
+                "A proper puzzle has only one solution, so the four corners can't all hold those two digits.",
+                "The floor can only be those two digits, so if the fourth corner were one of them as well, all four corners would hold those two digits.",
             ],
             result: &[
-                "Wrap: two cells of one colour seeing each other can't both be it. That colour is false: clear it.",
+                "So the fourth corner can't be either of the two digits: remove both from it.",
             ],
-            roles: ("colour A", "colour B"),
-        },
-        UniqueRectangle1 => Lesson {
-            setup: &["Find four cells at a rectangle's corners, in exactly two boxes."],
-            logic: &[
-                "Three of them fit only the same two digits. They are the floor.",
-                "If the fourth fit one of those digits too, the four could swap them: two solutions. A puzzle has one.",
-            ],
-            result: &["So the fourth cell isn't either digit."],
             roles: ("", "floor"),
         },
         UniqueRectangle2 => Lesson {
             setup: &[
-                "Find four cells at a rectangle's corners, in two boxes, all fitting the same two digits.",
+                "Find four corners as in the first Unique Rectangle: empty cells in two rows, two columns and exactly two boxes, all fitting the same two digits.",
+                "Two corners side by side, in one row or column, fit only those two digits: they are the floor.",
+                "The other two corners are the roof. Each roof corner fits exactly one extra digit besides the two, and it is the same extra digit in both.",
             ],
             logic: &[
-                "Two side by side fit only those two. They are the floor. The other two, the roof, each fit one extra digit, the same one.",
-                "If neither roof cell were the extra digit, the four could swap the two digits: two solutions. A puzzle has one.",
+                "If neither roof corner were the extra digit, all four corners would hold only the two digits, and the two digits could be swapped for a second solution.",
+                "A proper puzzle has only one solution, so at least one roof corner is the extra digit.",
             ],
-            result: &["So one roof cell is the extra digit. Any cell seeing both can't be it."],
+            result: &["Any cell that sees both roof corners can't be the extra digit."],
             roles: ("extra digit", "floor"),
         },
         UniqueRectangle3 => Lesson {
             setup: &[
-                "Find four cells at a rectangle's corners, in two boxes, all fitting the same two digits.",
+                "Find four corners as in the first Unique Rectangle, with a floor of two corners side by side that fit only the two digits.",
+                "Both roof corners fit extra digits besides the two. Their extra digits may differ, and each may have more than one.",
+                "In a row, column or box that holds both roof corners, find one, two or three other cells. The digits that fit them, together with the roof's extra digits, must come to exactly one more digit than there are cells.",
             ],
             logic: &[
-                "Two side by side fit only those two: the floor. The other two, the roof, fit extras too.",
-                "With no extra in the roof, the four could swap: two solutions. So a roof cell holds an extra.",
+                "If neither roof corner were one of its extra digits, all four corners would hold only the two digits, and the puzzle would have a second solution.",
+                "So at least one roof corner is an extra digit, and the two roof corners act like a single cell that fits only their extra digits.",
+                "Counting the roof as that single cell, the cells you found fit only as many digits as there are cells. They form a naked subset, like a naked pair, triple or quad.",
             ],
             result: &[
-                "Count the roof as one cell fitting its extras. In a house with both, if n cells fit only n digits, no other cell there fits them.",
+                "No other cell in that row, column or box can be any of the naked subset's digits.",
             ],
-            roles: ("the n digits", "floor"),
+            roles: ("naked subset", "floor"),
         },
         UniqueRectangle4 => Lesson {
             setup: &[
-                "Find four cells at a rectangle's corners, in two boxes, all fitting the same two digits.",
+                "Find four corners as in the first Unique Rectangle, with a floor of two corners side by side that fit only the two digits.",
+                "Then find a row, column or box that holds both roof corners, where one of the two digits fits only in the roof corners. Call that digit X, and the other digit Y.",
             ],
             logic: &[
-                "Two side by side fit only those two. They are the floor. The other two are the roof.",
-                "In a row, column or box with both roof cells, one of the two digits fits only in them. So one of them is it.",
+                "X must go in one of the roof corners, because they are the only cells in that row, column or box where X fits.",
+                "If either roof corner were Y, the roof would hold X and Y, all four corners would hold only the two digits, and the puzzle would have a second solution.",
+                "So neither roof corner can be Y.",
             ],
-            result: &[
-                "If a roof cell were the other digit, the four could swap: two solutions. So neither is.",
-            ],
+            result: &["Remove Y from both roof corners."],
             roles: ("roof", "floor"),
         },
-        BugPlusOne => Lesson {
+        Swordfish => Lesson {
             setup: &[
-                "Look for a board where every empty cell fits two digits, except one that fits three.",
+                "Find three rows where a digit fits in only two or three cells each.",
+                "Check that the cells where it fits in those rows all lie in the same three columns. A row doesn't have to use all three columns.",
             ],
             logic: &[
-                "Check every unplaced digit fits twice in each row, column and box, except one of that cell's digits: three times in its row, column and box.",
+                "Each of the three rows must hold the digit in one of those three columns.",
+                "A column holds the digit only once, so no two of the rows can hold it in the same column: the three rows hold it in three different columns.",
+                "So each of the three columns has its copy of the digit in one of the three rows, as in an X-Wing.",
             ],
             result: &[
-                "Without that digit in the cell, all would fit twice: any solution could flip every cell to its other digit. A puzzle has one, so the cell is that digit.",
+                "No other cell in those three columns, outside the three rows, can be the digit.",
+                "It works the same with rows and columns swapped: three columns where a digit fits only in the same three rows clear it from the rest of those rows.",
             ],
-            roles: ("three-way cell", ""),
-        },
-        Jellyfish => Lesson {
-            setup: &["Find four rows where a digit fits in only two to four cells each."],
-            logic: &[
-                "If those cells all fall in the same four columns, each row puts the digit in a different one of them.",
-                "So the rest of those columns can't be the digit.",
-            ],
-            result: &["It works the same with rows and columns swapped."],
             roles: ("where it fits", ""),
+        },
+        XYZWing => Lesson {
+            setup: &[
+                "Find a pivot where exactly three digits fit, and call them X, Y and Z.",
+                "Find two pincers that the pivot sees: one where only X and Z fit, and one where only Y and Z fit. Z is the shared digit, fitting all three cells, and X and Y are the other digits.",
+            ],
+            logic: &[
+                "If the pivot is X, the pincer with X can't be X, so it is Z.",
+                "If the pivot is Y, the pincer with Y can't be Y, so it is Z.",
+                "If the pivot is Z, the pivot itself is Z.",
+                "So whichever digit the pivot is, one of the three cells is Z.",
+            ],
+            result: &[
+                "Any cell that sees the pivot and both pincers can't be Z.",
+                "Unlike in the XY-Wing, the cell must see the pivot too, because the pivot may be the one that is Z.",
+            ],
+            roles: ("shared digit", "other digits"),
+        },
+        WWing => Lesson {
+            setup: &[
+                "Find two cells where only the same two digits fit, and that don't see each other. They are the ends.",
+                "Pick one of the two digits as the bridge digit, X, and call the other digit Y.",
+                "Find a row, column or box where X fits in exactly two cells, one seeing each end. These two cells are the bridge.",
+            ],
+            logic: &[
+                "If one end is X, the bridge cell it sees can't be X, so the other bridge cell is X.",
+                "Then the other end, which sees that bridge cell, can't be X, so it is Y.",
+                "So if either end is X, the other end is Y. And if neither end is X, both are Y.",
+                "Either way, at least one end is Y.",
+            ],
+            result: &["Any cell that sees both ends can't be Y."],
+            roles: ("other digit", "bridge digit"),
         },
         FinnedXWing => Lesson {
             setup: &[
-                "Find two rows where a digit fits only in the same two columns, plus extra cells in one box: the fins.",
+                "Find two rows where a digit fits only in the same two columns, apart from one or more extra cells that all lie in one box.",
+                "The extra cells are the fins, and the box they lie in is the fins' box. The cells in the two columns are the fish cells.",
             ],
             logic: &[
-                "If no fin is the digit, it's an X-Wing; if one is, the fin box has it.",
-                "Either way, cells in the fin box and those columns, but outside those rows, can't be it.",
+                "If no fin is the digit, the fish cells act as an X-Wing, so no other cell in the two columns, outside the two rows, can be the digit.",
+                "If a fin is the digit, no other cell in the fins' box can be the digit.",
+                "One of these two cases holds, so a cell that is in both places, in one of the two columns and in the fins' box but outside the two rows, can't be the digit.",
             ],
             result: &[
-                "It works the same with rows and columns swapped. A row may miss a column (sashimi).",
-            ],
-            roles: ("fish cells", "fins"),
-        },
-        FinnedSwordfish => Lesson {
-            setup: &[
-                "Find three rows where a digit fits only in the same three columns, plus extra cells in one box: the fins.",
-            ],
-            logic: &[
-                "If no fin is the digit, it's a Swordfish; if one is, the fin box has it.",
-                "Either way, cells in the fin box and those columns, but outside those rows, can't be it.",
-            ],
-            result: &[
-                "It works the same with rows and columns swapped. A row may miss a column (sashimi).",
-            ],
-            roles: ("fish cells", "fins"),
-        },
-        WXYZWing => Lesson {
-            setup: &["Take a pivot and three cells it sees, each fitting two or more digits."],
-            logic: &[
-                "Together they fit exactly four digits.",
-                "One digit is loose and fits in two or more of them. For every other digit, its cells among them all see each other.",
-                "So each other digit fills at most one: three can't fill four cells. One cell is the loose digit.",
-            ],
-            result: &["Any other cell that sees all the loose digit's cells can't be it."],
-            roles: ("loose digit", "locked digits"),
-        },
-        FinnedJellyfish => Lesson {
-            setup: &[
-                "Find four rows where a digit fits only in the same four columns, plus extra cells in one box: the fins.",
-            ],
-            logic: &[
-                "If no fin is the digit, it's a Jellyfish; if one is, the fin box has it.",
-                "Either way, cells in the fin box and those columns, but outside those rows, can't be it.",
-            ],
-            result: &[
-                "It works the same with rows and columns swapped. A row may miss a column (sashimi).",
+                "Remove the digit from the cells of the two columns that lie inside the fins' box but outside the two rows.",
+                "It works the same with rows and columns swapped.",
+                "A row may have just one fish cell besides its fins. The pattern is then called a sashimi X-Wing, and the reasoning is the same.",
             ],
             roles: ("fish cells", "fins"),
         },
         RemotePair => Lesson {
             setup: &[
-                "Find four or more cells where only the same two digits fit, joined into one group by seeing each other.",
+                "Find a group of four or more cells where only the same two digits fit, joined up by seeing each other: you can get from any cell of the group to any other, one cell it sees at a time.",
             ],
             logic: &[
-                "Two of them that see each other can't match: one is each digit. So colour the group A and B, with cells that see each other in different colours.",
-                "Then all the As are one digit and all the Bs the other.",
+                "Two cells of the group that see each other can't be the same digit, so one is each digit.",
+                "Colour one cell of the group A. Colour the group's cells that it sees B, the group's cells that those see A, and so on, until the whole group is coloured.",
+                "Cells that see each other always get different colours, so every colour A cell is one of the two digits, and every colour B cell is the other.",
             ],
             result: &[
-                "A cell outside the group that sees an A and a B sees both digits, so it can't be either.",
+                "A cell outside the group that sees both a colour A cell and a colour B cell sees both digits, so it can't be either of them.",
             ],
             roles: ("colour A", "colour B"),
         },
-        XChain => Lesson {
+        SimpleColouring => Lesson {
             setup: &[
-                "Strong link: a house where a digit fits only two cells. If one isn't it, the other is.",
+                "Pick a digit, and find the rows, columns and boxes where it fits in exactly two cells. Call the two cells in each of these a pair.",
+                "Pairs that share a cell join into a chain. Find a chain of three or more cells.",
             ],
             logic: &[
-                "Weak link: two cells that see each other. If one is it, the other isn't.",
-                "Chain them strong, weak, strong ... ending strong, no cell twice.",
-                "If either end isn't the digit, each link forces the next, and the far end is. So one end is.",
+                "In each pair, exactly one of the two cells is the digit.",
+                "Colour the chain as in the Remote Pair: one cell A, the other cell of each of its pairs B, the other cell of each of their pairs A, and so on.",
+                "The colour changes across every pair, so either every colour A cell is the digit and no colour B cell is, or the other way round.",
             ],
-            result: &["Any other cell that sees both ends can't be the digit."],
+            result: &[
+                "A cell outside the chain that sees both a colour A cell and a colour B cell can't be the digit, because one of those two cells is the digit.",
+                "Also look for two cells of the same colour that see each other. That colour can't be the digit, or both cells would be, so remove the digit from every cell of that colour.",
+            ],
+            roles: ("colour A", "colour B"),
+        },
+        BugPlusOne => Lesson {
+            setup: &[
+                "Look for a board where every empty cell fits exactly two digits, except one cell that fits three: the three-way cell.",
+                "Check that in every row, column and box, each digit not yet placed there fits in exactly two cells. The one exception is a digit of the three-way cell, which fits in three cells of each of that cell's row, column and box.",
+            ],
+            logic: &[
+                "Suppose the three-way cell weren't that digit. Removing that digit from the three-way cell would leave every empty cell fitting exactly two digits, and every digit fitting exactly twice in each row, column and box.",
+                "Such a board is called a BUG, short for bivalue universal grave, and it can't have just one solution.",
+                "In any solution of a BUG, switching every empty cell to its other digit gives a second solution, because in each row, column and box each digit's two cells simply trade places.",
+                "A proper puzzle has only one solution, so the three-way cell must be that digit.",
+            ],
+            result: &["Place that digit in the three-way cell."],
+            roles: ("three-way cell", ""),
+        },
+        Jellyfish => Lesson {
+            setup: &[
+                "Find four rows where a digit fits in only two, three or four cells each.",
+                "Check that the cells where it fits in those rows all lie in the same four columns. A row doesn't have to use all four columns.",
+            ],
+            logic: &[
+                "Each of the four rows must hold the digit in one of those four columns.",
+                "A column holds the digit only once, so no two of the rows can hold it in the same column: the four rows hold it in four different columns.",
+                "So each of the four columns has its copy of the digit in one of the four rows, as in an X-Wing or a Swordfish.",
+            ],
+            result: &[
+                "No other cell in those four columns, outside the four rows, can be the digit.",
+                "It works the same with rows and columns swapped: four columns where a digit fits only in the same four rows clear it from the rest of those rows.",
+            ],
+            roles: ("where it fits", ""),
+        },
+        FinnedSwordfish => Lesson {
+            setup: &[
+                "Find three rows where a digit fits only in the same three columns, apart from one or more extra cells that all lie in one box.",
+                "The extra cells are the fins, and the box they lie in is the fins' box. The cells in the three columns are the fish cells.",
+            ],
+            logic: &[
+                "If no fin is the digit, the fish cells act as a Swordfish, so no other cell in the three columns, outside the three rows, can be the digit.",
+                "If a fin is the digit, no other cell in the fins' box can be the digit.",
+                "One of these two cases holds, so a cell that is in both places, in one of the three columns and in the fins' box but outside the three rows, can't be the digit.",
+            ],
+            result: &[
+                "Remove the digit from the cells of the three columns that lie inside the fins' box but outside the three rows.",
+                "It works the same with rows and columns swapped.",
+                "A row may have just one fish cell besides its fins. The pattern is then called a sashimi Swordfish, and the reasoning is the same.",
+            ],
+            roles: ("fish cells", "fins"),
+        },
+        WXYZWing => Lesson {
+            setup: &[
+                "Find a pivot and three cells it sees, each fitting two, three or four digits, that between them fit exactly four digits. The three cells don't need to see each other.",
+                "For three of the four digits, every cell of the group that fits the digit must see every other cell of the group that fits it. These are the locked digits.",
+                "The fourth digit is the loose digit. It fits two or more of the cells, and they don't need to see each other.",
+            ],
+            logic: &[
+                "A locked digit can be in at most one of the four cells, because its cells all see each other.",
+                "So the three locked digits can fill at most three of the four cells.",
+                "The four cells fit only the four digits, so at least one of them must be the loose digit.",
+            ],
+            result: &[
+                "A cell outside the group that sees all the cells of the group where the loose digit fits can't be the loose digit.",
+            ],
+            roles: ("loose digit", "locked digits"),
+        },
+        FinnedJellyfish => Lesson {
+            setup: &[
+                "Find four rows where a digit fits only in the same four columns, apart from one or more extra cells that all lie in one box.",
+                "The extra cells are the fins, and the box they lie in is the fins' box. The cells in the four columns are the fish cells.",
+            ],
+            logic: &[
+                "If no fin is the digit, the fish cells act as a Jellyfish, so no other cell in the four columns, outside the four rows, can be the digit.",
+                "If a fin is the digit, no other cell in the fins' box can be the digit.",
+                "One of these two cases holds, so a cell that is in both places, in one of the four columns and in the fins' box but outside the four rows, can't be the digit.",
+            ],
+            result: &[
+                "Remove the digit from the cells of the four columns that lie inside the fins' box but outside the four rows.",
+                "It works the same with rows and columns swapped.",
+                "A row may have just one fish cell besides its fins. The pattern is then called a sashimi Jellyfish, and the reasoning is the same.",
+            ],
+            roles: ("fish cells", "fins"),
+        },
+        XChain => Lesson {
+            setup: &[
+                "Pick a digit, and find a chain of cells where it fits, each cell joined to the next by a link. The first and last cells of the chain are its ends.",
+            ],
+            logic: &[
+                "There are two kinds of link. A strong link joins the only two cells where the digit fits in some row, column or box: if one of them isn't the digit, the other is.",
+                "A weak link joins two cells that see each other: if one of them is the digit, the other isn't.",
+                "Along the chain the links alternate between strong and weak, starting and ending with a strong link, and no cell is used twice.",
+                "Suppose one end isn't the digit. Its strong link makes the next cell the digit, the weak link after that makes the following cell not the digit, and so on, until the last strong link makes the other end the digit.",
+                "So at least one of the two ends is the digit.",
+                "The Skyscraper, the Kite and the Crane are X-Chains with just three links.",
+            ],
+            result: &["Any cell outside the chain that sees both ends can't be the digit."],
             roles: ("ends", "chain"),
         },
         XYChain => Lesson {
-            setup: &["Find cells that fit only two digits, each seeing the next in a path."],
+            setup: &[
+                "Find a chain of cells that each fit only two digits, where each cell sees the next.",
+                "Choose a digit X in the first cell. The first cell's other digit must also fit the second cell, the second cell's remaining digit must fit the third cell, and so on to the last cell.",
+                "Call the last cell's remaining digit Y. The ends of the chain are X in the first cell and Y in the last cell.",
+            ],
             logic: &[
-                "Pick a start digit in the first cell. If it isn't that, it's its other. The next must also fit that, and can't be it: it's its other. And so on.",
-                "So the last is its other: the end digit. One end is true.",
+                "In link terms, each cell's two digits form a strong link, since a cell that isn't one of them is the other, and each digit that two neighbouring cells share forms a weak link.",
+                "Suppose the first cell isn't X. Then the first cell is its other digit.",
+                "The second cell sees the first cell and fits that digit too, so the second cell isn't that digit: the second cell is its remaining digit.",
+                "The same happens at every cell down the chain, until the last cell is Y.",
+                "So the first cell is X, or the last cell is Y.",
             ],
             result: &[
-                "Same digit at both ends: a cell seeing both can't be it. Else, if the end cells see each other, neither can be the other's digit, or both would be false.",
+                "If X and Y are the same digit, any cell that sees both end cells can't be that digit.",
+                "If X and Y are different digits and the two end cells see each other, the first cell can't be Y, and the last cell can't be X.",
+                "That is because if the first cell were Y, it wouldn't be X, so the last cell would be Y as well; but the two end cells see each other, so they can't both be Y.",
+                "Likewise, if the last cell were X, it wouldn't be Y, so the first cell would be X as well, and the two end cells can't both be X.",
             ],
             roles: ("ends", "chain"),
         },
         Aic => Lesson {
             setup: &[
-                "Strong link: a house's only two spots for a digit, or a cell's only two digits. One is true.",
+                "An alternating inference chain, or AIC, mixes the links of the X-Chain and the XY-Chain.",
+                "Its links join candidates. A candidate is one digit in one cell where it fits: it is true if the cell is that digit, and false if not.",
+                "Find a chain of candidates whose links alternate strong and weak, starting and ending with a strong link. The first and last candidates are the ends.",
             ],
             logic: &[
-                "Weak link: a digit in two cells that see each other, or two digits in a cell. At most one is true.",
-                "Chain them strong, weak ... strong. If one end is false, the other is forced true.",
+                "A strong link joins two candidates of which at least one is true: a digit in the only two cells where it fits in a row, column or box, or the only two digits that fit a cell.",
+                "A weak link joins two candidates that can't both be true: a digit in two cells that see each other, or two digits in one cell.",
+                "Suppose the first end is false. Each strong link then makes the next candidate true, and each weak link makes the one after it false, until the last end is true.",
+                "So at least one of the two ends is true.",
             ],
             result: &[
-                "Same digit at both ends: a cell seeing both can't be it. Else, if the end cells see each other, neither can be the other's digit, or both would be false.",
+                "If both ends are the same digit, any cell that sees both end cells can't be that digit.",
+                "If the ends are different digits in two cells that see each other, neither end cell can be the other end's digit.",
+                "That is because if the first end's cell were the last end's digit, the last end's cell, which sees it, couldn't be that digit, so the last end would be false. Then the first end would be true, and one cell can't be two digits.",
+                "Likewise, if the last end's cell were the first end's digit, the first end would be false, so the last end would be true, and again one cell would be two digits.",
             ],
             roles: ("ends", "chain"),
         },
         AlsXz => Lesson {
             setup: &[
-                "ALS (almost locked set): 1-4 cells in one house, one more digit than cells. No digit repeats, so rule one out and the rest fill them.",
+                "An almost locked set, or ALS, is one to four cells in one row, column or box that between them fit exactly one more digit than there are cells. A single cell where only two digits fit is an ALS too.",
+                "Find two ALSs that share no cell, and two digits that both of them fit: the link digit, X, and the Z digit.",
+                "For the link digit, every cell of one ALS where X fits must see every cell of the other ALS where X fits.",
             ],
             logic: &[
-                "Find two ALSs, no shared cell, and a link digit X both fit: every X in one sees every X in the other. They can't both hold X: at least one lacks it, so holds all its other digits.",
+                "The cells of an ALS share a row, column or box, so no two of them hold the same digit. With one more digit than cells, an ALS holds every one of its digits but one.",
+                "So if an ALS doesn't hold one of its digits, it holds all the others.",
+                "The two ALSs can't both hold X, because an X in one would see an X in the other.",
+                "So at least one of them doesn't hold X, and that one holds all its other digits, the Z digit among them.",
+                "Either way, Z is in one of the two ALSs.",
             ],
             result: &[
-                "So a digit Z both fit (not X) is in one of them. A cell outside both seeing all their Zs can't be Z.",
+                "A cell outside both ALSs that sees all the cells of both ALSs where Z fits can't be Z.",
             ],
             roles: ("Z digit", "link digit"),
         },
         AlsXyWing => Lesson {
             setup: &[
-                "ALS (almost locked set): 1-4 cells in one house, one more digit than cells. No digit repeats, so rule one out and the rest fill them.",
+                "Find three ALSs, A, B and C, that share no cells, with two link digits: X joins A to C, and Y joins B to C.",
+                "For X, every cell of A where X fits must see every cell of C where X fits. For Y, every cell of B where Y fits must see every cell of C where Y fits.",
+                "A and B must both fit a Z digit, which is neither X nor Y.",
+                "C plays the part of an XY-Wing's pivot, and A and B its pincers.",
             ],
             logic: &[
-                "Find ALSs A, B, C, no shared cells, and links X in A and C, Y (not X) in B and C: every X in A sees every X in C, every Y in B every Y in C.",
+                "C holds every one of its digits but one, so it holds X or Y, or both.",
+                "If C holds X, A can't hold X, because every X in A sees every X in C. So A holds all its other digits, the Z digit among them.",
+                "If C holds Y, B can't hold Y, for the same reason. So B holds all its other digits, the Z digit among them.",
+                "Either way, Z is in A or in B.",
             ],
             result: &[
-                "C misses one digit at most, so holds X or Y: A lacks X or B lacks Y, and holds its others. So a Z in A and B (not X or Y) is in one. Cells outside seeing all their Zs can't be Z.",
+                "A cell outside all three ALSs that sees all the cells of A and B where Z fits can't be Z.",
             ],
-            roles: ("Z digit", "link digit"),
+            roles: ("Z digit", "link digits"),
         },
         SueDeCoq => Lesson {
             setup: &[
-                "Where a box meets a line (row or column), take 2-3 empty cells fitting 2 digits more than cells.",
+                "Pick a box and a column that crosses it. Where they meet, find two or three empty cells, the intersection, that between them fit exactly two more digits than there are cells.",
+                "Find two helpers, each fitting only two digits, both of them among the intersection's digits: the column helper in the column outside the box, and the box helper in the box outside the column. The two helpers must have no digit in common.",
             ],
             logic: &[
-                "Add a line cell outside the box and a box cell outside the line, each fitting only two digits, both from those, none shared.",
+                "The intersection's cells share the box and the column, so no two of them hold the same digit.",
+                "The column helper shares the column with the intersection, and the box helper shares the box with it, so each helper differs from every intersection cell. The helpers differ from each other because they share no digit.",
+                "So all these cells hold different digits. There are as many of them as digits they fit, so each of those digits goes in exactly one of them.",
+                "The box helper doesn't fit the column helper's digits, so they go in the column helper or the intersection: either way, they end up in the column.",
+                "The column helper doesn't fit the box helper's digits, so they go in the box helper or the intersection: either way, they end up in the box.",
+                "The leftover digits, those that fit neither helper, must go in the intersection, which is in both the column and the box.",
             ],
             result: &[
-                "Any two share a house or no digit, so all differ; with as many digits, each fills one. So the line cell's digits stay in the line, the box cell's in the box, the rest in both: other cells of each house lose them.",
+                "No other cell in the column can be one of the column helper's digits or a leftover digit.",
+                "No other cell in the box can be one of the box helper's digits or a leftover digit.",
+                "It works the same with a row in place of the column.",
             ],
             roles: ("intersection", "helpers"),
         },
         DeathBlossom => Lesson {
             setup: &[
-                "Stem: a cell fitting 2 or 3 digits. Each stem digit has a petal: an ALS (almost locked set: 1-3 cells in one house, one more digit than cells) holding it, whose spots for it all see the stem. No shared cells.",
+                "Find a stem: a cell where only two or three digits fit. The digits that fit it are the stem digits.",
+                "For each stem digit, find a petal: an ALS of one to three cells that fits that digit, where every cell of the petal that fits it sees the stem.",
+                "The stem and the petals must share no cells, and every petal must fit the Z digit, a digit the stem doesn't fit.",
             ],
             logic: &[
-                "The stem is one digit, so that digit's petal lacks it, and (no digit repeating) holds all its others.",
+                "The stem is one of the stem digits. That digit's petal can't hold it, because every cell of the petal where it fits sees the stem.",
+                "An ALS that doesn't hold one of its digits holds all the others, so that petal holds the Z digit.",
+                "Whichever digit the stem is, one of the petals holds Z.",
             ],
             result: &[
-                "So a digit Z every petal fits, and the stem doesn't, is in a petal. A cell outside seeing all petal Zs can't be Z.",
+                "A cell outside the stem and the petals that sees all the cells of the petals where Z fits can't be Z.",
             ],
-            roles: ("Z digit", "stem & petals"),
+            roles: ("Z digit", "stem digits"),
         },
     }
 }
@@ -463,41 +646,41 @@ pub fn gist(t: Technique) -> &'static str {
         FullHouse => "the one empty cell left in a row, column or box",
         NakedSingle => "a cell where only one digit fits",
         HiddenSingle => "a digit that fits only one cell in a row, column or box",
-        Pointing => "a box's spots for a digit all in one row or column",
-        Claiming => "a row or column's spots for a digit all in one box",
+        Pointing => "a box where a digit fits only in one row or column",
+        Claiming => "a row or column where a digit fits only in one box",
         NakedPair => "two cells where only the same two digits fit",
         HiddenPair => "two digits that fit only the same two cells",
         NakedTriple => "three cells where only three digits fit",
         HiddenTriple => "three digits that fit only the same three cells",
         NakedQuad => "four cells where only four digits fit",
         HiddenQuad => "four digits that fit only the same four cells",
-        XWing => "a digit's two spots in two rows or columns form a rectangle",
-        Skyscraper => "two rows (or columns), two spots each, with a shared base",
-        TwoStringKite => "a row and a column, two spots each, tied at a knot",
-        Crane => "a box and a line, two spots each, joined by a link",
-        EmptyRectangle => "a box's spots in one row and column, and a pair outside",
+        XWing => "a digit's two cells in two rows or columns form a rectangle",
+        Skyscraper => "two rows or columns, two cells each, with a shared base",
+        TwoStringKite => "a row and a column, two cells each, tied at a knot",
+        Crane => "a box and a row or column, two cells each, joined by a link",
+        EmptyRectangle => "a box's cells in one row and column, and a pair outside",
         XYWing => "a two-digit pivot and two pincers sharing a third digit",
+        UniqueRectangle1 => "three corners fit only two digits, so the fourth can't",
+        UniqueRectangle2 => "a floor of two digits, and a roof with one extra digit",
+        UniqueRectangle3 => "a roof whose extra digits make a naked subset",
+        UniqueRectangle4 => "a roof that must hold one digit, so it can't hold the other",
         Swordfish => "an X-Wing on three rows and three columns",
         XYZWing => "an XY-Wing whose pivot fits three digits",
         WWing => "two matching two-digit ends joined by a bridge",
         FinnedXWing => "an X-Wing on two rows or columns, plus fins in one box",
         RemotePair => "cells fitting the same two digits, coloured A and B",
         SimpleColouring => "one digit's pairs chained and coloured A and B",
-        UniqueRectangle1 => "three corners fit one pair, so the fourth can't",
-        UniqueRectangle2 => "two corners fit one pair, the other two share an extra",
-        UniqueRectangle3 => "two corners fit one pair, the other two add spare digits",
-        UniqueRectangle4 => "two corners fit one pair, the other two lose a digit",
         BugPlusOne => "every empty cell fits two digits but one fits three",
         Jellyfish => "an X-Wing on four rows and four columns",
         FinnedSwordfish => "a Swordfish on three rows or columns, plus fins in one box",
         WXYZWing => "a pivot and three cells fitting four digits, one loose",
         FinnedJellyfish => "a Jellyfish on four rows or columns, plus fins in one box",
         XChain => "one digit's strong and weak links, chained",
-        XYChain => "a path of cells that each fit only two digits",
+        XYChain => "a chain of cells that each fit only two digits",
         Aic => "strong and weak links across cells and digits",
         AlsXz => "two ALSs joined by a link digit",
         AlsXyWing => "three ALSs joined by two link digits",
-        SueDeCoq => "where a box meets a line, digits split between them",
+        SueDeCoq => "where a box meets a row or column, digits split between them",
         DeathBlossom => "a stem cell with a petal for each of its digits",
     }
 }
@@ -566,6 +749,80 @@ mod tests {
             assert_eq!(l.stage_steps(STAGES), l.stage_steps(2), "{t:?}");
             assert_eq!(l.steps()[0], l.setup[0], "{t:?}");
             assert_eq!(l.steps()[n - 1], *l.result.last().unwrap(), "{t:?}");
+        }
+    }
+
+    fn words_of(s: &str) -> impl Iterator<Item = String> + '_ {
+        s.split(|c: char| !c.is_alphanumeric() && c != '\'')
+            .map(str::to_lowercase)
+    }
+
+    #[test]
+    fn every_step_is_a_plain_sentence() {
+        for &t in Technique::ALL {
+            for s in lesson(t).steps() {
+                assert!(!s.is_empty() && s == s.trim(), "{t:?}: {s:?}");
+                assert!(s.ends_with('.'), "{t:?}: {s}");
+                assert!(
+                    !s.contains(|c: char| c.is_ascii_digit()),
+                    "{t:?} has a numeral: {s}"
+                );
+                assert!(!s.contains('…'), "{t:?}: {s}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_lesson_says_house_or_spots() {
+        for &t in Technique::ALL {
+            for s in lesson(t).steps() {
+                for w in words_of(s) {
+                    assert!(
+                        !["house", "houses", "spot", "spots"].contains(&w.as_str()),
+                        "{t:?}: {s}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_term_is_explained_where_the_path_first_meets_it() {
+        // (words that use the term, what its first lesson must say)
+        let terms: [(&[&str], &str); 3] = [
+            (&["see", "sees", "seeing"], "same row, column or box"),
+            (&["als", "alss"], "almost locked set"),
+            (&["strong"], "strong link"),
+        ];
+        for (uses, says) in terms {
+            let first = Technique::ALL.iter().find(|&&t| {
+                words_of(&lesson(t).steps().join(" ")).any(|w| uses.contains(&w.as_str()))
+            });
+            if let Some(&t) = first {
+                let text = lesson(t).steps().join(" ").to_lowercase();
+                assert!(
+                    text.contains(says),
+                    "{t:?} is the first to use {uses:?} but never says {says:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_role_is_named_in_its_lesson() {
+        for &t in Technique::ALL {
+            let l = lesson(t);
+            let text = l.steps().join(" ").to_lowercase();
+            for role in [l.roles.0, l.roles.1].into_iter().filter(|r| !r.is_empty()) {
+                assert!(
+                    text.contains(&role.to_lowercase()),
+                    "{t:?}: the steps never say {role:?}"
+                );
+                assert!(
+                    role.chars().count() <= 17,
+                    "{t:?}: {role:?} is too long for the terminal's legend"
+                );
+            }
         }
     }
 
