@@ -351,7 +351,7 @@ pub(super) fn draw_lesson(
     let ink = Style::default().fg(INK);
     let number = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD);
     let mut lines = vec![Line::from("")];
-    for (n, step) in lesson.steps.iter().enumerate() {
+    for (n, step) in lesson.steps().iter().enumerate() {
         for (k, line) in wrap(&format!("{} {step}", n + 1), TEXT_W)
             .into_iter()
             .enumerate()
@@ -801,10 +801,10 @@ pub(crate) mod tests {
     fn lesson_text_fits_the_pane() {
         for &t in Technique::ALL {
             let lesson = lessons::lesson(t);
-            let n = lesson.steps.len();
+            let n = lesson.steps().len();
             assert!((3..=5).contains(&n), "{t:?} has {n} steps");
             let mut rows = 0;
-            for (k, step) in lesson.steps.iter().enumerate() {
+            for (k, step) in lesson.steps().iter().enumerate() {
                 let lines = wrap(&format!("{} {step}", k + 1), TEXT_W);
                 assert!(
                     lines.iter().all(|l| l.chars().count() <= TEXT_W),
@@ -1320,7 +1320,7 @@ pub(crate) mod tests {
 
         let pane = panel_text(&lines, W);
         assert!(text(&lines).contains("╭ Pointing ─"));
-        for (k, step) in lesson(t).steps.iter().enumerate() {
+        for (k, step) in lesson(t).steps().iter().enumerate() {
             assert!(pane.contains(&format!("{} {step}", k + 1)), "{pane}");
         }
         assert!(pane.contains(&format!(" {}", lesson(t).roles.0)), "{pane}");
@@ -1430,7 +1430,7 @@ pub(crate) mod tests {
             let screen = text(&lines);
             assert!(screen.contains("EXAMPLE"), "{t:?}");
             let pane = panel_text(&lines, MIN_W);
-            for (k, step) in lesson(t).steps.iter().enumerate() {
+            for (k, step) in lesson(t).steps().iter().enumerate() {
                 assert!(pane.contains(&format!("{} {step}", k + 1)), "{t:?}: {pane}");
             }
             for want in ["← →  step", "show me in my game", "Esc  back to solving"] {
