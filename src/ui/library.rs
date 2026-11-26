@@ -25,7 +25,9 @@ use crate::tutor::lessons::gist;
 /// The map's popup: the indent, five columns but the last one's trailing
 /// gap, and a frame with a column of padding. At 103 it just fits `MIN_W`.
 const MAP_W: u16 = 1 + 5 * COL_W - 2 + 4;
-const MAP_H: u16 = 22;
+/// The frame (2), the hint and headings (4), the longest column (Hard's
+/// 13) and the foot: a blank, the gist line, a blank and the keys (4).
+const MAP_H: u16 = 23;
 /// One level's column: the longest name (18), and room between columns.
 const COL_W: u16 = 20;
 /// Rows of the map's inside above the first technique: the hint, a blank
@@ -209,7 +211,7 @@ mod tests {
         });
         let (lines, hits) = draw(&app, MIN_W, MIN_H);
         let screen = text(&lines);
-        for (d, n) in Difficulty::ALL.iter().zip([3, 6, 12, 11, 7]) {
+        for (d, n) in Difficulty::ALL.iter().zip([3, 6, 13, 11, 7]) {
             let heading = format!("{} {n}", d.name().to_uppercase());
             assert!(screen.contains(&heading), "{screen}");
         }
@@ -287,11 +289,8 @@ mod tests {
         let app = reading(Library::Lesson { at: t, stage: 1 });
         let (lines, hits) = draw(&app, MIN_W, MIN_H);
         let screen = text(&lines);
-        assert!(
-            lines[0].contains(" LIBRARY   Hard · 13 of 39"),
-            "{}",
-            lines[0]
-        );
+        let header = format!(" LIBRARY   Hard · 13 of {}", Technique::ALL.len());
+        assert!(lines[0].contains(&header), "{}", lines[0]);
         assert!(
             lines[1].contains("Skyscraper  ·  the logic"),
             "{}",

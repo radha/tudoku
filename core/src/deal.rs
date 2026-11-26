@@ -103,9 +103,8 @@ pub fn level_of(t: Technique) -> Difficulty {
             Difficulty::Medium
         }
         NakedQuad | HiddenQuad | XWing | Skyscraper | TwoStringKite | Crane | EmptyRectangle
-        | XYWing | UniqueRectangle1 | UniqueRectangle2 | UniqueRectangle3 | UniqueRectangle4 => {
-            Difficulty::Hard
-        }
+        | XYWing | UniqueRectangle1 | UniqueRectangle2 | UniqueRectangle3 | UniqueRectangle4
+        | HiddenRectangle => Difficulty::Hard,
         Swordfish | XYZWing | WWing | FinnedXWing | RemotePair | SimpleColouring | BugPlusOne
         | Jellyfish | FinnedSwordfish | WXYZWing | FinnedJellyfish => Difficulty::Master,
         XChain | XYChain | Aic | AlsXz | AlsXyWing | SueDeCoq | DeathBlossom => Difficulty::Zen,

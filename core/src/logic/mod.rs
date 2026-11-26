@@ -41,6 +41,7 @@ pub enum Technique {
     UniqueRectangle2,
     UniqueRectangle3,
     UniqueRectangle4,
+    HiddenRectangle,
     Swordfish,
     XYZWing,
     WWing,
@@ -84,6 +85,7 @@ impl Technique {
         Technique::UniqueRectangle2,
         Technique::UniqueRectangle3,
         Technique::UniqueRectangle4,
+        Technique::HiddenRectangle,
         Technique::Swordfish,
         Technique::XYZWing,
         Technique::WWing,
@@ -132,6 +134,7 @@ impl Technique {
             Technique::UniqueRectangle2 => "Unique Rectangle 2",
             Technique::UniqueRectangle3 => "Unique Rectangle 3",
             Technique::UniqueRectangle4 => "Unique Rectangle 4",
+            Technique::HiddenRectangle => "Hidden Rectangle",
             Technique::BugPlusOne => "BUG+1",
             Technique::Jellyfish => "Jellyfish",
             Technique::FinnedSwordfish => "finned Swordfish",
@@ -467,9 +470,8 @@ impl Grid {
             WWing => self.w_wing(),
             FinnedXWing => self.finned_fish(2, t),
             SimpleColouring => self.colouring(),
-            UniqueRectangle1 | UniqueRectangle2 | UniqueRectangle3 | UniqueRectangle4 => {
-                self.unique_rectangle(t)
-            }
+            UniqueRectangle1 | UniqueRectangle2 | UniqueRectangle3 | UniqueRectangle4
+            | HiddenRectangle => self.unique_rectangle(t),
             BugPlusOne => self.bug_plus_one(),
             Jellyfish => self.fish(4, t),
             FinnedSwordfish => self.finned_fish(3, t),
@@ -865,6 +867,7 @@ mod tests {
             UniqueRectangle2,
             UniqueRectangle3,
             UniqueRectangle4,
+            HiddenRectangle,
             BugPlusOne,
             Jellyfish,
             FinnedSwordfish,

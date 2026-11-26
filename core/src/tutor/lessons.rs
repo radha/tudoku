@@ -329,6 +329,22 @@ pub fn lesson(t: Technique) -> Lesson {
             result: &["So neither roof corner can be Y: remove Y from both roof corners."],
             roles: ("roof", "floor"),
         },
+        HiddenRectangle => Lesson {
+            setup: &[
+                "Find four corners as in the first Unique Rectangle: empty cells in two rows, two columns and exactly two boxes, all fitting the same two digits.",
+                "One corner fits only those two digits: it is the floor. Look at the corner diagonally opposite the floor.",
+                "In the opposite corner's row, one of the two digits fits only in the opposite corner and the rectangle's corner beside it. Call it the digit X, and the other digit Y.",
+                "In the opposite corner's column, the digit X also fits only in the opposite corner and the rectangle's corner above or below it.",
+            ],
+            logic: &[
+                "Suppose the opposite corner were Y. Then it isn't the digit X, so the digit X must go in the corner beside it, the only other cell in that row where X fits.",
+                "For the same reason, the digit X must go in the corner above or below the opposite corner, the only other cell in that column where X fits.",
+                "The floor shares a row with one of those two corners and a column with the other, so it sees both and can't be the digit X. The floor fits only X and Y, so it would be Y.",
+                "All four corners would then hold only the two digits, and as in the first Unique Rectangle, swapping them would give the puzzle a second solution, but a proper puzzle has only one.",
+            ],
+            result: &["So the opposite corner can't be Y: remove Y from it."],
+            roles: ("digit X", "floor"),
+        },
         Swordfish => Lesson {
             setup: &[
                 "Find three rows where a digit fits in only two or three cells each.",
@@ -654,6 +670,7 @@ pub fn gist(t: Technique) -> &'static str {
         UniqueRectangle2 => "a floor of two digits, and a roof with one extra digit",
         UniqueRectangle3 => "a roof whose extra digits make a naked subset",
         UniqueRectangle4 => "a roof that must hold one digit, so it can't hold the other",
+        HiddenRectangle => "the corner opposite the floor, where a digit fits only twice",
         Swordfish => "an X-Wing on three rows and three columns",
         XYZWing => "an XY-Wing whose pivot fits three digits",
         WWing => "two matching two-digit ends joined by a bridge",

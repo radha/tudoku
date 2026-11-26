@@ -4,8 +4,8 @@
 //! puzzle's one solution can't be using it.
 
 use super::{
-    Grid, Pattern, Role, Step, Technique, bits, box_of_cell, cell_list, digit_choice, digit_list,
-    house_name, rc, sees, subsets,
+    Grid, Link, LinkKind, Pattern, Role, Step, Technique, bits, box_of_cell, cell_list,
+    digit_choice, digit_list, house_name, rc, sees, subsets,
 };
 use crate::sudoku::{CELLS, HOUSES, N, idx, peers};
 
@@ -61,6 +61,9 @@ impl Grid {
                     Technique::UniqueRectangle4 if side_by_side => self
                         .rectangle_type_4(corners, &floor, &roof, [x, y])
                         .or_else(|| self.rectangle_type_4(corners, &floor, &roof, [y, x])),
+                    Technique::HiddenRectangle => floor
+                        .iter()
+                        .find_map(|&k| self.hidden_rectangle(corners, k, [x, y])),
                     _ => None,
                 };
                 if step.is_some() {
@@ -282,6 +285,77 @@ impl Grid {
             pattern,
             why,
         )
+    }
+
+    /// Corner `floor` fits only the pair. Opposite it, if one digit fits
+    /// that corner's row only there and in the corner beside it, and its
+    /// column only there and in the corner above or below it, the opposite
+    /// corner can't be the other digit: then the first digit would fill
+    /// both neighbours, the floor would be the other digit, and the four
+    /// corners could swap.
+    fn hidden_rectangle(
+        &self,
+        corners: [usize; 4],
+        floor: usize,
+        [x, y]: [usize; 2],
+    ) -> Option<Step> {
+        let far = 3 - floor;
+        let (opposite, along, across) = (corners[far], corners[far ^ 1], corners[far ^ 2]);
+        let (row, col) = (opposite / N, N + opposite % N);
+        let pair = 1 << x | 1 << y;
+        for (a, b) in [(x, y), (y, x)] {
+            let linked = |house: usize, other: usize| {
+                self.conjugates(house, a as u8).is_some_and(|(p, q)| {
+                    (p, q) == (opposite, other) || (p, q) == (other, opposite)
+                })
+            };
+            if !linked(row, along) || !linked(col, across) || self.cands[opposite] & (1 << b) == 0 {
+                continue;
+            }
+            let why = self.why(|| {
+                format!(
+                    "{} is only {}. In {}, {a} fits only in {} and {}, and in {}, only in {} and \
+                 {}. If {} were {b}, {} and {} would be {a} and {} {b}, and the four cells could \
+                 swap {} for a second solution, but the puzzle has just one (Hidden Rectangle). \
+                 So {} can't be {b}.",
+                    rc(corners[floor]),
+                    digit_choice(pair),
+                    house_name(row),
+                    rc(opposite),
+                    rc(along),
+                    house_name(col),
+                    rc(opposite),
+                    rc(across),
+                    rc(opposite),
+                    rc(along),
+                    rc(across),
+                    rc(corners[floor]),
+                    digit_list(pair),
+                    rc(opposite),
+                )
+            });
+            let pattern = self.pattern(|| {
+                let roof = [far, far ^ 1, far ^ 2];
+                let mut p =
+                    self.rectangle_pattern(corners, &[floor], pair, &roof, 1 << a, vec![row, col]);
+                p.links = [along, across]
+                    .iter()
+                    .map(|&other| Link {
+                        from: (opposite, a as u8),
+                        to: (other, a as u8),
+                        kind: LinkKind::Strong,
+                    })
+                    .collect();
+                p
+            });
+            return self.eliminating(
+                Technique::HiddenRectangle,
+                vec![(opposite, 1 << b)],
+                pattern,
+                why,
+            );
+        }
+        None
     }
 
     /// Every empty cell fits two digits except one that fits three. If
@@ -543,6 +617,59 @@ mod tests {
             (idx(1, 6), &[2, 6]),
         ]);
         assert!(grid.unique_rectangle(Technique::UniqueRectangle4).is_none());
+    }
+
+    #[test]
+    fn hidden_rectangle_clears_the_other_digit() {
+        // Corners r1c1 r1c2 / r5c1 r5c2 (boxes 1 and 4) all fit 3 and 7;
+        // r1c1 fits only them. Opposite it, r5c2: 3 fits row 5 only at
+        // r5c1 and r5c2, and column 2 only at r1c2 and r5c2. If r5c2 were 7,
+        // r5c1 and r1c2 would be 3, r1c1 7: a pattern that could swap. The
+        // extra 7s keep 7 from linking the same way.
+        let grid = staged(&[
+            (idx(0, 0), &[3, 7]),
+            (idx(0, 1), &[3, 6, 7]),
+            (idx(4, 0), &[3, 7, 8]),
+            (idx(4, 1), &[3, 7, 9]),
+            (idx(4, 5), &[7, 9]),
+            (idx(7, 1), &[7, 8]),
+        ]);
+        let step = grid.find(Technique::HiddenRectangle).unwrap();
+        assert_eq!(step.technique, Technique::HiddenRectangle);
+        assert_eq!(removals(Some(step)), [(idx(4, 1), 1 << 7)]);
+    }
+
+    #[test]
+    fn hidden_rectangle_with_the_floor_opposite() {
+        // The same rectangle turned round: r5c2 fits only 3 and 7, and 7
+        // fits row 1 only at r1c1 and r1c2, column 1 only at r1c1 and r5c1.
+        let grid = staged(&[
+            (idx(4, 1), &[3, 7]),
+            (idx(0, 0), &[3, 7, 9]),
+            (idx(0, 1), &[3, 6, 7]),
+            (idx(4, 0), &[3, 7, 8]),
+            (idx(0, 5), &[3, 9]),
+            (idx(7, 0), &[3, 8]),
+        ]);
+        assert_eq!(
+            removals(grid.find(Technique::HiddenRectangle)),
+            [(idx(0, 0), 1 << 3)]
+        );
+    }
+
+    #[test]
+    fn hidden_rectangle_needs_both_links() {
+        // As the first test, but 3 also fits r5c7: no link along row 5.
+        let grid = staged(&[
+            (idx(0, 0), &[3, 7]),
+            (idx(0, 1), &[3, 6, 7]),
+            (idx(4, 0), &[3, 7, 8]),
+            (idx(4, 1), &[3, 7, 9]),
+            (idx(4, 5), &[7, 9]),
+            (idx(7, 1), &[7, 8]),
+            (idx(4, 6), &[3, 9]),
+        ]);
+        assert_eq!(grid.find(Technique::HiddenRectangle), None);
     }
 
     #[test]

@@ -765,22 +765,80 @@ mod tests {
         h
     }
 
-    /// The digest of every X-Chain, XY-Chain and AIC step at every dealt
-    /// state, as the engine found them before chains could hold groups and
-    /// ALS digits.
+    /// The digest of every X-Chain, XY-Chain and AIC step along the solves
+    /// of `dealt_states`' puzzles by the 39 strategies tudoku had before
+    /// chains could hold groups and ALS digits. A new strategy changes the
+    /// solver's path, so the walk keeps to those 39.
     const DIGEST: u64 = 12_022_440_975_502_628_499;
+
+    /// `Technique::ALL` as it was before the four strategies of 2026-11-26.
+    const ORIGINAL: [Technique; 39] = {
+        use Technique::*;
+        [
+            FullHouse,
+            NakedSingle,
+            HiddenSingle,
+            Pointing,
+            Claiming,
+            NakedPair,
+            HiddenPair,
+            NakedTriple,
+            HiddenTriple,
+            NakedQuad,
+            HiddenQuad,
+            XWing,
+            Skyscraper,
+            TwoStringKite,
+            Crane,
+            EmptyRectangle,
+            XYWing,
+            UniqueRectangle1,
+            UniqueRectangle2,
+            UniqueRectangle3,
+            UniqueRectangle4,
+            Swordfish,
+            XYZWing,
+            WWing,
+            FinnedXWing,
+            RemotePair,
+            SimpleColouring,
+            BugPlusOne,
+            Jellyfish,
+            FinnedSwordfish,
+            WXYZWing,
+            FinnedJellyfish,
+            XChain,
+            XYChain,
+            Aic,
+            AlsXz,
+            AlsXyWing,
+            SueDeCoq,
+            DeathBlossom,
+        ]
+    };
 
     #[test]
     fn chain_steps_are_unchanged() {
+        use rand::SeedableRng;
+        use rand::rngs::StdRng;
         let mut h = 0xcbf2_9ce4_8422_2325;
-        dealt_states(|grid, _, _| {
-            for t in [Technique::XChain, Technique::XYChain, Technique::Aic] {
-                if let Some(s) = grid.find(t) {
-                    let seen = format!("{:?}{:?}{:?}{}", s.technique, s.effect, s.pattern, s.why);
-                    h = fnv(seen.as_bytes(), h);
+        // The puzzles `dealt_states` walks.
+        let mut rng = StdRng::seed_from_u64(99);
+        for _ in 0..20 {
+            let solution = crate::sudoku::full_solution(&mut rng);
+            let puzzle = crate::sudoku::dig(&solution, crate::sudoku::CELLS, &mut rng);
+            let mut grid = crate::logic::Grid::new(&puzzle);
+            while let Some(step) = grid.easiest(&ORIGINAL) {
+                for t in [Technique::XChain, Technique::XYChain, Technique::Aic] {
+                    if let Some(s) = grid.find(t) {
+                        let seen =
+                            format!("{:?}{:?}{:?}{}", s.technique, s.effect, s.pattern, s.why);
+                        h = fnv(seen.as_bytes(), h);
+                    }
                 }
+                grid.apply(&step);
             }
-        });
+        }
         assert_eq!(h, DIGEST, "a chain step changed");
     }
 
