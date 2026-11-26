@@ -35,19 +35,20 @@ const NAMES_Y: u16 = 4;
 /// rows; the last column's trailing gap is what gives way.
 const INDENT: &str = " ";
 
-/// Draw the library: the map, or a lesson. A map `covered` by a popup
-/// keeps only its header: the rest would just peek out around it.
+/// Draw the library: the map, or a lesson beside its `example`, with the
+/// steps scrolled as far as it says. A map `covered` by a popup keeps
+/// only its header: the rest would just peek out around it.
 pub(super) fn draw_library(
     frame: &mut Frame,
     area: Rect,
     library: Library,
-    example: Option<&Example>,
+    example: Option<(&Example, usize)>,
     covered: bool,
     hits: &mut Vec<Hit>,
 ) {
     match library {
-        Library::Lesson { at, stage } => match example.filter(|e| e.step.technique == at) {
-            Some(ex) => {
+        Library::Lesson { at, stage } => match example.filter(|(e, _)| e.step.technique == at) {
+            Some((ex, scroll)) => {
                 let rest = format!(
                     "  {} · {} of {}",
                     level_of(at).name(),
@@ -56,7 +57,15 @@ pub(super) fn draw_library(
                 );
                 let top = badges(Span::styled(rest, Style::default().fg(MUTED)));
                 let header = (top, explain_header(at, stage).1);
-                draw_explain(frame, area, header, ex, stage, &LIBRARY_KEYS, hits);
+                draw_explain(
+                    frame,
+                    area,
+                    header,
+                    ex,
+                    (stage, scroll),
+                    &LIBRARY_KEYS,
+                    hits,
+                );
             }
             None => draw_map(frame, area, at, covered, hits),
         },
@@ -284,7 +293,7 @@ mod tests {
             lines[0]
         );
         assert!(
-            lines[1].contains("Skyscraper  ·  step 2 of 3"),
+            lines[1].contains("Skyscraper  ·  the logic"),
             "{}",
             lines[1]
         );

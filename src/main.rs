@@ -25,7 +25,7 @@ use crossterm::{
     style::Print,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use ratatui::{Terminal, backend::CrosstermBackend};
+use ratatui::{Terminal, backend::CrosstermBackend, layout::Rect};
 
 use crate::app::App;
 use crate::deal::Difficulty;
@@ -35,7 +35,8 @@ use crate::store::Store;
 
 /// Ask for button events only, in SGR form. crossterm's `EnableMouseCapture`
 /// also turns on any-motion tracking (`?1002h ?1003h`), which sends an event
-/// for every cell the pointer crosses; the app only uses left-button presses.
+/// for every cell the pointer crosses; the app only uses left-button presses
+/// and the wheel, which comes as presses of buttons of its own.
 const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1006h";
 const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1000l";
 
@@ -258,7 +259,10 @@ fn event_loop(
     app: &mut App,
     stop: &AtomicBool,
 ) -> io::Result<()> {
+    // What the last frame drew: its click targets, and its size, which
+    // says where the wheel scrolls.
     let mut hits = Vec::new();
+    let mut drawn = Rect::default();
     // Redraw after anything that can change the screen, and when something
     // that depends on time changes what's showing (the clock's whole
     // second, a header message expiring), not on a fixed tick.
@@ -291,6 +295,7 @@ fn event_loop(
                 let area = f.area();
                 app.set_fits(area.width >= ui::MIN_W && area.height >= ui::MIN_H);
                 hits = ui::render(f, app);
+                drawn = area;
             })?;
             shown = Shown::of(app);
             dirty = false;
@@ -308,6 +313,15 @@ fn event_loop(
             }
             Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
                 ui::hit_at(&hits, m.column, m.row)
+            }
+            Event::Mouse(m)
+                if matches!(
+                    m.kind,
+                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                ) =>
+            {
+                let up = m.kind == MouseEventKind::ScrollUp;
+                ui::wheel_at(drawn, m.column, m.row, up)
             }
             Event::FocusLost => {
                 app.set_focus(false);

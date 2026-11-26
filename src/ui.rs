@@ -12,7 +12,7 @@ use ratatui::{
 
 use std::time::Duration;
 
-use crate::app::{Action, App, Ask, BoardAction, MenuRow, Overlay, TutorStage};
+use crate::app::{Action, App, Ask, BoardAction, MenuRow, Overlay, Scroll, TutorStage};
 use crate::deal::Difficulty;
 use crate::game::Game;
 use crate::sudoku::{box_of, idx};
@@ -121,6 +121,20 @@ pub fn hit_at(hits: &[Hit], x: u16, y: u16) -> Option<Action> {
         .rev()
         .find(|h| h.rect.contains(Position { x, y }))
         .and_then(|h| h.action)
+}
+
+/// Rows a notch of the mouse wheel scrolls a lesson's steps.
+const WHEEL_ROWS: i8 = 3;
+
+/// What the mouse wheel does at `(x, y)` on a screen `area`, up or down:
+/// over the side panel, where a lesson sits beside its example, it
+/// scrolls the steps. With no lesson there, or a popup over it, the app
+/// lets it go.
+pub fn wheel_at(area: Rect, x: u16, y: u16, up: bool) -> Option<Action> {
+    let drawn = area.width >= MIN_W && area.height >= MIN_H;
+    let over = lesson_pane(area).contains(Position { x, y });
+    let rows = if up { -WHEEL_ROWS } else { WHEEL_ROWS };
+    (drawn && over).then_some(Action::ScrollLesson(Scroll::Rows(rows)))
 }
 
 // ------------------------------------------------------------ helpers
@@ -663,6 +677,8 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         ("", "t once more shows it on your board"),
         ("", "a does it for me  •  Esc closes the tutor"),
         ("Learn", "6 on the title menu: the techniques library"),
+        ("Scroll", "a lesson's steps: PgUp PgDn or the wheel"),
+        ("", "Home to the first step, End to the last"),
         ("New", "N (capital) — fresh puzzle, same level"),
         ("", "R (capital) — clear the board, start over"),
         ("Level", "d — change difficulty"),
@@ -1092,7 +1108,8 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
     });
     if let Some((ex, stage)) = example {
         let header = tutor::explain_header(ex.step.technique, stage);
-        draw_explain(frame, area, header, ex, stage, &tutor::EXPLAIN_KEYS, hits);
+        let at = (stage, app.lesson_scroll);
+        draw_explain(frame, area, header, ex, at, &tutor::EXPLAIN_KEYS, hits);
         return;
     }
     let focus = step
@@ -1216,14 +1233,22 @@ fn draw_footer(frame: &mut Frame, area: Rect, keys: &[(&str, &str)]) {
     );
 }
 
-/// The tutor's explain screen: `header`, the worked example in place of a
-/// board, the lesson beside it with `keys`, and the same keys under it.
+/// Where the lesson sits beside a worked example: the whole side panel.
+fn lesson_pane(area: Rect) -> Rect {
+    let (ox, oy) = board_origin(area);
+    Rect::new(ox + BOARD_W + PANEL_GAP, oy, PANEL_W, BOARD_H)
+}
+
+/// The tutor's explain screen: `header`, the worked example at `stage` in
+/// place of a board, the lesson beside it, its steps scrolled `scroll`
+/// rows, with `keys` and the scroll keys when the steps scroll, and the
+/// same keys under it.
 fn draw_explain(
     frame: &mut Frame,
     area: Rect,
     header: (Line<'static>, Line<'static>),
     example: &examples::Example,
-    stage: u8,
+    (stage, scroll): (u8, usize),
     keys: &[tutor::Key],
     hits: &mut Vec<Hit>,
 ) {
@@ -1241,8 +1266,10 @@ fn draw_explain(
         frame: VIOLET,
     };
     tutor::draw_focus_board(frame, ox, oy, labels_y, &view);
-    let pane = Rect::new(ox + BOARD_W + PANEL_GAP, oy, PANEL_W, BOARD_H);
-    tutor::draw_lesson(frame, pane, example, keys, hits);
+    let steps = tutor::steps_view(example);
+    let keys = tutor::lesson_keys(keys, steps.scrolls());
+    let pane = lesson_pane(area);
+    tutor::draw_lesson(frame, pane, example, &steps, (stage, scroll), &keys, hits);
     let pairs: Vec<(&str, &str)> = keys.iter().map(|k| (k.key, k.what)).collect();
     draw_footer(frame, area, &pairs);
 }
@@ -1268,7 +1295,8 @@ pub fn render(frame: &mut Frame, app: &App) -> Vec<Hit> {
         (Some(game), _) => draw_game(frame, area, app, game, &mut hits),
         (None, Some(shown)) => {
             let covered = !app.overlays.is_empty();
-            library::draw_library(frame, area, shown, app.example.as_ref(), covered, &mut hits);
+            let example = app.example.as_ref().map(|ex| (ex, app.lesson_scroll));
+            library::draw_library(frame, area, shown, example, covered, &mut hits);
         }
         (None, None) => draw_title(frame, area, app, &mut hits),
     }
@@ -1575,6 +1603,8 @@ mod tests {
             "│         t once more shows it on your board",
             "│         a does it for me  •  Esc closes the tutor",
             "│  Learn  6 on the title menu: the techniques library",
+            "│  Scroll a lesson's steps: PgUp PgDn or the wheel",
+            "│         Home to the first step, End to the last",
         ] {
             assert!(screen.contains(want), "{want}\n{screen}");
         }

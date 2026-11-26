@@ -26,6 +26,7 @@ use crate::store::{Stats, Store};
 use crate::sudoku::{col_of, row_of};
 use crate::tutor::examples::{self, Example};
 use crate::tutor::{self, Advice, NoteMode, rules};
+use crate::ui::{self, tutor::StepsView};
 
 /// How often a running game is saved even without edits. Edits, quitting
 /// and signals already save at once; this only keeps the clock and selection
@@ -113,6 +114,21 @@ pub enum Action {
     LibraryTurn(i8),
     /// From a lesson to the map; from the map to the title menu.
     LibraryBack,
+    /// Scroll the steps of the lesson beside a worked example.
+    ScrollLesson(Scroll),
+}
+
+/// How far to scroll a lesson's steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scroll {
+    /// Back (-) or on (+) by some rows: the mouse wheel.
+    Rows(i8),
+    /// Back or on by the window's height: PgUp, PgDn.
+    Pages(i8),
+    /// To the first step: Home.
+    Top,
+    /// To the last step: End.
+    End,
 }
 
 /// How far the tutor has gone with its advice.
@@ -131,8 +147,8 @@ pub enum TutorStage {
 }
 
 /// The worked example's stages: what's involved, then the links, then
-/// the result.
-pub const EXAMPLE_STAGES: u8 = 3;
+/// the result. The lesson beside it has the same three.
+pub const EXAMPLE_STAGES: u8 = tutor::lessons::STAGES;
 
 /// The tutor's pane: what it made of the board when it was opened, and
 /// how far it has gone.
@@ -204,6 +220,8 @@ pub struct App {
     /// explains, or the library lesson's. One slot, kept in step by
     /// [`App::sync_example`], so drawing never parses it again.
     pub example: Option<Example>,
+    /// How many rows the lesson's steps are scrolled beside the example.
+    pub lesson_scroll: usize,
     store: Store,
     last_saved: Instant,
     /// Whether the terminal window has focus, as far as we know.
@@ -216,7 +234,7 @@ pub struct App {
 
 /// Keys in the library: the map's arrows, or a lesson's steps and pages.
 fn library_key(library: Library, code: KeyCode) -> Option<Action> {
-    use KeyCode::{Char, Down, Enter, Esc, F, Left, Right, Up};
+    use KeyCode::{Char, Down, End, Enter, Esc, F, Home, Left, PageDown, PageUp, Right, Up};
     use Library::{Lesson, Map};
 
     let action = match (library, code) {
@@ -231,6 +249,10 @@ fn library_key(library: Library, code: KeyCode) -> Option<Action> {
         (Lesson { .. }, Right | Char('l')) => Action::ExampleStep(1),
         (Lesson { .. }, Up | Char('k')) => Action::LibraryTurn(-1),
         (Lesson { .. }, Down | Char('j')) => Action::LibraryTurn(1),
+        (Lesson { .. }, PageUp) => Action::ScrollLesson(Scroll::Pages(-1)),
+        (Lesson { .. }, PageDown) => Action::ScrollLesson(Scroll::Pages(1)),
+        (Lesson { .. }, Home) => Action::ScrollLesson(Scroll::Top),
+        (Lesson { .. }, End) => Action::ScrollLesson(Scroll::End),
         _ => return None,
     };
     Some(action)
@@ -260,6 +282,7 @@ impl App {
             tutor: None,
             library: None,
             example: None,
+            lesson_scroll: 0,
             store,
             last_saved: Instant::now(),
             focused: true,
@@ -365,7 +388,10 @@ impl App {
     /// Keys for the base screen, when no overlay is open.
     fn base_key(&self, code: KeyCode) -> Option<Action> {
         use BoardAction::{Digit, Erase, Move, Redo, ToggleNotes, Undo};
-        use KeyCode::{Backspace, Char, Delete, Down, Enter, Esc, F, Left, Right, Up};
+        use KeyCode::{
+            Backspace, Char, Delete, Down, End, Enter, Esc, F, Home, Left, PageDown, PageUp, Right,
+            Up,
+        };
 
         let Some(game) = &self.game else {
             if let Some(library) = self.library {
@@ -388,6 +414,10 @@ impl App {
         let action = match code {
             Left | Char('h') if explaining => Action::ExampleStep(-1),
             Right | Char('l') if explaining => Action::ExampleStep(1),
+            PageUp if explaining => Action::ScrollLesson(Scroll::Pages(-1)),
+            PageDown if explaining => Action::ScrollLesson(Scroll::Pages(1)),
+            Home if explaining => Action::ScrollLesson(Scroll::Top),
+            End if explaining => Action::ScrollLesson(Scroll::End),
             Up | Char('k') => Action::Board(Move(-1, 0)),
             Down | Char('j') => Action::Board(Move(1, 0)),
             Left | Char('h') => Action::Board(Move(0, -1)),
@@ -429,6 +459,7 @@ impl App {
 
     /// Apply an action. Returns true when the app should quit.
     pub fn apply(&mut self, action: Action) -> bool {
+        let lesson_before = self.lesson_shown();
         match action {
             Action::Quit => return true,
             Action::Board(b) => self.play(b),
@@ -461,24 +492,71 @@ impl App {
             | Action::LibraryOpen(_)
             | Action::LibraryTurn(_)
             | Action::LibraryBack => self.browse(action),
+            Action::ScrollLesson(scroll) => self.scroll_lesson(scroll),
         }
         self.sync_example();
+        self.follow_lesson(lesson_before);
         false
     }
 
-    /// The technique whose worked example is on screen, if one is.
-    fn example_wanted(&self) -> Option<Technique> {
+    /// The technique whose worked example is on screen, if one is, and
+    /// the example's stage: the tutor's while it explains, or the library
+    /// lesson's.
+    fn lesson_shown(&self) -> Option<(Technique, u8)> {
         match (&self.tutor, self.library) {
             (
                 Some(Tutor {
                     advice: Advice::Step(step),
-                    stage: TutorStage::Explain { .. },
+                    stage: TutorStage::Explain { stage },
                     ..
                 }),
                 _,
-            ) => Some(step.technique),
-            (None, Some(Library::Lesson { at, .. })) => Some(at),
+            ) => Some((step.technique, *stage)),
+            (None, Some(Library::Lesson { at, stage })) => Some((at, stage)),
             _ => None,
+        }
+    }
+
+    /// The lesson beside the example on screen, as its pane lays it out.
+    fn steps_view(&self) -> Option<StepsView> {
+        let (t, _) = self.lesson_shown()?;
+        let ex = self.example.as_ref().filter(|ex| ex.step.technique == t)?;
+        Some(ui::tutor::steps_view(ex))
+    }
+
+    /// PgUp, PgDn, Home, End and the wheel: scroll the lesson's steps, no
+    /// further than they go.
+    fn scroll_lesson(&mut self, scroll: Scroll) {
+        if !self.overlays.is_empty() {
+            return;
+        }
+        let Some(view) = self.steps_view() else {
+            return;
+        };
+        let at = self.lesson_scroll;
+        let to = match scroll {
+            Scroll::Rows(n) => at.saturating_add_signed(isize::from(n)),
+            Scroll::Pages(n) => at.saturating_add_signed(isize::from(n) * view.window as isize),
+            Scroll::Top => 0,
+            Scroll::End => usize::MAX,
+        };
+        self.lesson_scroll = to.min(view.scroll_max());
+    }
+
+    /// After an action: a lesson new on screen starts at the top, and a
+    /// new stage of the same one brings its steps into view. Anything else,
+    /// such as a popup opening or closing over it, keeps the place.
+    fn follow_lesson(&mut self, before: Option<(Technique, u8)>) {
+        let Some((t, stage)) = self.lesson_shown() else {
+            return;
+        };
+        match before {
+            Some((was, was_at)) if was == t => {
+                if let Some(view) = self.steps_view().filter(|_| was_at != stage) {
+                    self.lesson_scroll = view.stage_scroll(stage, self.lesson_scroll);
+                }
+            }
+            _ => self.lesson_scroll = 0,
         }
     }
 
@@ -487,7 +565,7 @@ impl App {
     /// after every change to the tutor or the library; code that sets
     /// those fields directly must call it too.
     pub fn sync_example(&mut self) {
-        let wanted = self.example_wanted();
+        let wanted = self.lesson_shown().map(|(t, _)| t);
         if self.example.as_ref().map(|e| e.step.technique) != wanted {
             self.example = wanted.and_then(examples::example);
         }
@@ -937,7 +1015,7 @@ mod tests {
     use crate::store::Store;
     use crate::sudoku::{Board, CELLS, idx, parse_board, solve_one, test_board};
     use crate::ui::{self, hit_at};
-    use ratatui::{Terminal, backend::TestBackend};
+    use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 
     fn app_with_game(level: Difficulty) -> App {
         let mut app = App::new(Store::none());
@@ -2163,5 +2241,207 @@ mod tests {
             Some("t until the tutor shows the step, then a")
         );
         assert!(app.tutor.is_some(), "still open");
+    }
+
+    /// `t`'s steps, numbered and wrapped as the lesson pane shows them.
+    fn lesson_lines(t: Technique) -> Vec<Vec<String>> {
+        let steps = crate::tutor::lessons::lesson(t).steps();
+        let numbered = steps
+            .iter()
+            .enumerate()
+            .map(|(k, s)| format!("{} {s}", k + 1));
+        numbered
+            .map(|s| ui::tutor::wrap(&s, ui::tutor::TEXT_W))
+            .collect()
+    }
+
+    /// The technique whose lesson runs longest, well past the pane.
+    fn longest_lesson() -> Technique {
+        let rows = |t: Technique| -> usize { lesson_lines(t).iter().map(|l| l.len() + 1).sum() };
+        let t = Technique::ALL
+            .iter()
+            .copied()
+            .max_by_key(|&t| rows(t))
+            .unwrap();
+        assert!(
+            rows(t) > usize::from(ui::BOARD_H),
+            "{t:?} runs past the pane"
+        );
+        t
+    }
+
+    /// The library, open at `t`'s lesson.
+    fn reading_lesson(t: Technique) -> App {
+        let mut app = title();
+        app.apply(Action::OpenLibrary);
+        app.apply(Action::LibraryOpen(t));
+        app
+    }
+
+    /// Your game, with the tutor explaining `t`, as `t` gets there.
+    fn explaining_lesson(t: Technique) -> App {
+        let mut app = app_with_game(Difficulty::Easy);
+        nudge_to(&mut app, t);
+        key(&mut app, KeyCode::Char('t'));
+        assert_eq!(stage(&app), Some(TutorStage::Explain { stage: 0 }));
+        app
+    }
+
+    /// The tutor nudging towards `t`.
+    fn nudge_to(app: &mut App, t: Technique) {
+        app.tutor = Some(Tutor {
+            mode: NoteMode::Full,
+            advice: Advice::Step(examples::example(t).unwrap().step),
+            stage: TutorStage::Nudge,
+        });
+    }
+
+    #[test]
+    fn page_keys_home_and_end_scroll_a_long_lesson() {
+        let t = longest_lesson();
+        let lines = lesson_lines(t);
+        let first = &lines[0][0];
+        let last = lines.last().unwrap().last().unwrap();
+        for mut app in [reading_lesson(t), explaining_lesson(t)] {
+            assert_eq!(app.lesson_scroll, 0);
+            assert!(render(&app).0.contains(first.as_str()), "{first}");
+            key(&mut app, KeyCode::PageDown);
+            let page = app.lesson_scroll;
+            assert!(page > 0, "a page on");
+            key(&mut app, KeyCode::End);
+            let end = app.lesson_scroll;
+            assert!(end >= page);
+            assert!(render(&app).0.contains(last.as_str()), "{last}");
+            key(&mut app, KeyCode::PageDown);
+            assert_eq!(app.lesson_scroll, end, "nothing past the end");
+            key(&mut app, KeyCode::PageUp);
+            assert_eq!(app.lesson_scroll, end - page, "a page back");
+            key(&mut app, KeyCode::Home);
+            assert_eq!(app.lesson_scroll, 0);
+            key(&mut app, KeyCode::PageUp);
+            assert_eq!(app.lesson_scroll, 0, "nothing before the top");
+            assert!(render(&app).0.contains(first.as_str()), "{first}");
+        }
+    }
+
+    #[test]
+    fn the_scroll_keys_belong_to_a_lesson() {
+        let none = KeyModifiers::NONE;
+        let scrolls = [
+            (KeyCode::PageUp, Scroll::Pages(-1)),
+            (KeyCode::PageDown, Scroll::Pages(1)),
+            (KeyCode::Home, Scroll::Top),
+            (KeyCode::End, Scroll::End),
+        ];
+        let t = Technique::Skyscraper;
+        for app in [reading_lesson(t), explaining_lesson(t)] {
+            for (code, scroll) in scrolls {
+                let want = Some(Action::ScrollLesson(scroll));
+                assert_eq!(app.key_action(code, none), want, "{code:?}");
+            }
+        }
+        // Your game, the tutor's nudge, the library's map and Help over a
+        // lesson have no steps to scroll.
+        let game = app_with_game(Difficulty::Easy);
+        let mut nudged = app_with_game(Difficulty::Easy);
+        open_tutor(&mut nudged);
+        assert_eq!(stage(&nudged), Some(TutorStage::Nudge));
+        let mut map = title();
+        map.apply(Action::OpenLibrary);
+        let mut help = reading_lesson(t);
+        help.apply(Action::OpenHelp);
+        for app in [&game, &nudged, &map, &help] {
+            for (code, _) in scrolls {
+                assert_eq!(app.key_action(code, none), None, "{code:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_lesson_starts_at_the_top_and_an_overlay_keeps_the_place() {
+        let t = longest_lesson();
+        let mut app = reading_lesson(t);
+        key(&mut app, KeyCode::PageDown);
+        let at = app.lesson_scroll;
+        assert!(at > 0);
+        let before = render(&app).0;
+        key(&mut app, KeyCode::Char('?'));
+        assert_eq!(app.top(), Some(Overlay::Help));
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.lesson_scroll, at, "Help keeps the place");
+        assert_eq!(render(&app).0, before);
+        // The next lesson starts at the top, and so does this one again.
+        let (on, back) = if library::turn(t, 1) == t {
+            (KeyCode::Up, KeyCode::Down)
+        } else {
+            (KeyCode::Down, KeyCode::Up)
+        };
+        key(&mut app, on);
+        assert_eq!(app.lesson_scroll, 0, "another lesson");
+        key(&mut app, back);
+        key(&mut app, KeyCode::PageDown);
+        assert!(app.lesson_scroll > 0);
+        key(&mut app, KeyCode::Esc);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.library, Some(Library::Lesson { at: t, stage: 0 }));
+        assert_eq!(app.lesson_scroll, 0, "opened again");
+
+        // The tutor's lesson: a pause and Help keep the place, and
+        // explaining again starts at the top.
+        let mut app = explaining_lesson(t);
+        key(&mut app, KeyCode::PageDown);
+        let at = app.lesson_scroll;
+        assert!(at > 0);
+        key(&mut app, KeyCode::Char('p'));
+        assert_eq!(app.top(), Some(Overlay::Paused));
+        key(&mut app, KeyCode::Char('p'));
+        assert_eq!(app.lesson_scroll, at, "a pause keeps the place");
+        key(&mut app, KeyCode::Char('?'));
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.lesson_scroll, at, "Help keeps the place");
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.tutor, None);
+        nudge_to(&mut app, t);
+        key(&mut app, KeyCode::Char('t'));
+        assert_eq!(stage(&app), Some(TutorStage::Explain { stage: 0 }));
+        assert_eq!(app.lesson_scroll, 0, "explaining again");
+    }
+
+    #[test]
+    fn the_wheel_over_the_lesson_scrolls_it() {
+        let t = longest_lesson();
+        let mut app = reading_lesson(t);
+        let (screen, _) = render(&app);
+        let area = Rect::new(0, 0, 110, 44);
+        // A point in the pane: its scroll keys' line.
+        let y = screen.lines().position(|l| l.contains("PgUp PgDn  scroll"));
+        let y = y.expect("the steps scroll");
+        let x = screen
+            .lines()
+            .nth(y)
+            .unwrap()
+            .chars()
+            .position(|c| c == 'P');
+        let (x, y) = (x.unwrap() as u16, y as u16);
+        let wheel = |up| ui::wheel_at(area, x, y, up);
+        let Some(Action::ScrollLesson(Scroll::Rows(n))) = wheel(false) else {
+            panic!("{:?}", wheel(false))
+        };
+        assert!(n > 0, "down the steps");
+        assert_eq!(wheel(true), Some(Action::ScrollLesson(Scroll::Rows(-n))));
+        app.apply(wheel(false).unwrap());
+        assert_eq!(app.lesson_scroll, n as usize);
+        app.apply(wheel(true).unwrap());
+        assert_eq!(app.lesson_scroll, 0);
+        // Over the example board it does nothing, and nothing anywhere on
+        // a screen too small to draw the lesson.
+        let top = screen.lines().position(|l| l.contains('┏')).unwrap() as u16;
+        assert_eq!(ui::wheel_at(area, 10, top + 5, false), None);
+        let small = Rect::new(0, 0, ui::MIN_W - 1, ui::MIN_H);
+        assert_eq!(ui::wheel_at(small, x, y, false), None);
+        // Under Help, the steps stay put.
+        app.apply(Action::OpenHelp);
+        app.apply(wheel(false).unwrap());
+        assert_eq!(app.lesson_scroll, 0);
     }
 }
