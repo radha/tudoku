@@ -340,9 +340,12 @@ pub fn lesson(t: Technique) -> Lesson {
                 "Suppose the opposite corner were Y. Then it isn't the digit X, so the digit X must go in the corner beside it, the only other cell in that row where X fits.",
                 "For the same reason, the digit X must go in the corner above or below the opposite corner, the only other cell in that column where X fits.",
                 "The floor shares a row with one of those two corners and a column with the other, so it sees both and can't be the digit X. The floor fits only X and Y, so it would be Y.",
-                "All four corners would then hold only the two digits, and as in the first Unique Rectangle, swapping them would give the puzzle a second solution, but a proper puzzle has only one.",
+                "Then the floor and the opposite corner would be Y, and the other two corners X. Each of the rectangle's two rows, two columns and two boxes would hold one X and one Y, as in the first Unique Rectangle.",
+                "Some corners fit other digits too, but that makes no difference: swapping X and Y in the four corners would still give the puzzle a second solution, and a proper puzzle has only one.",
             ],
-            result: &["So the opposite corner can't be Y: remove Y from it."],
+            result: &[
+                "So the opposite corner can't be Y: remove Y from it. It may still be X, or any other digit that fits it.",
+            ],
             roles: ("digit X", "floor"),
         },
         Swordfish => Lesson {
