@@ -49,6 +49,7 @@ pub enum Technique {
     RemotePair,
     SimpleColouring,
     BugPlusOne,
+    BugPlusN,
     Jellyfish,
     FinnedSwordfish,
     WXYZWing,
@@ -96,6 +97,7 @@ impl Technique {
         Technique::RemotePair,
         Technique::SimpleColouring,
         Technique::BugPlusOne,
+        Technique::BugPlusN,
         Technique::Jellyfish,
         Technique::FinnedSwordfish,
         Technique::WXYZWing,
@@ -142,6 +144,7 @@ impl Technique {
             Technique::UniqueRectangle4 => "Unique Rectangle 4",
             Technique::HiddenRectangle => "Hidden Rectangle",
             Technique::BugPlusOne => "BUG+1",
+            Technique::BugPlusN => "BUG+n",
             Technique::Jellyfish => "Jellyfish",
             Technique::FinnedSwordfish => "finned Swordfish",
             Technique::WXYZWing => "WXYZ-Wing",
@@ -482,6 +485,7 @@ impl Grid {
             UniqueRectangle1 | UniqueRectangle2 | UniqueRectangle3 | UniqueRectangle4
             | HiddenRectangle => self.unique_rectangle(t),
             BugPlusOne => self.bug_plus_one(),
+            BugPlusN => self.bug_plus_n(),
             Jellyfish => self.fish(4, t),
             FinnedSwordfish => self.finned_fish(3, t),
             WXYZWing => self.wxyz_wing(),
@@ -1011,11 +1015,11 @@ mod tests {
                 }
             }
         }
-        // Every detector but BUG+1 finds something to check. BUG+1 needs
-        // all but one cell down to two candidates, which random notes
-        // don't leave.
+        // Every detector but BUG+1 and BUG+n finds something to check.
+        // They need all but one cell, or all but a few, down to two
+        // candidates, and random notes never leave a near-BUG.
         for &t in Technique::ALL {
-            if t != Technique::BugPlusOne {
+            if ![Technique::BugPlusOne, Technique::BugPlusN].contains(&t) {
                 assert!(found[t as usize] > 0, "{t:?} never fired: {found:?}");
             }
         }

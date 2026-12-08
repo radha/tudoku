@@ -5,9 +5,9 @@
 
 use super::{
     Grid, Link, LinkKind, Pattern, Role, Step, Technique, bits, box_of_cell, cell_list,
-    digit_choice, digit_list, house_name, rc, sees, subsets,
+    digit_choice, digit_list, house_name, listing, rc, sees, subsets,
 };
-use crate::sudoku::{CELLS, HOUSES, N, idx, peers};
+use crate::sudoku::{CELLS, HOUSES, N, col_of, idx, peers, row_of};
 
 impl Grid {
     /// Four cells in two rows, two columns and two boxes, all fitting
@@ -372,14 +372,7 @@ impl Grid {
             }
         }
         let odd = odd?;
-        let mut count = [[0u8; N + 1]; HOUSES.len()];
-        for (h, house) in HOUSES.iter().enumerate() {
-            for &c in house {
-                for d in bits(self.cands[usize::from(c)]) {
-                    count[h][d] += 1;
-                }
-            }
-        }
+        let count = self.fits_per_house();
         // Without digit `d` in the odd cell, each digit must fit twice
         // (or not at all) in every house.
         let digit = bits(self.cands[odd]).find(|&d| {
@@ -406,13 +399,158 @@ impl Grid {
         });
         Some(self.placing(Technique::BugPlusOne, odd, digit as u8, pattern, why))
     }
+
+    /// BUG+1 with two or more extras: every empty cell fits two digits
+    /// except up to four that fit more. Taking extras out of those cells,
+    /// as many from each as it fits beyond two, leaves every digit fitting
+    /// twice (or not at all) in every house: a BUG, which has no solution
+    /// or several. So one of the extras is true, and whatever every extra
+    /// rules out is false.
+    pub(super) fn bug_plus_n(&self) -> Option<Step> {
+        // The most cells fitting more than two digits it looks at.
+        const MOST: usize = 4;
+        // The cells fitting more than two digits, in index order.
+        let mut wide = Vec::new();
+        for c in (0..CELLS).filter(|&c| self.values[c] == 0) {
+            match self.cands[c].count_ones() {
+                2 => {}
+                3.. if wide.len() < MOST => wide.push(c),
+                _ => return None,
+            }
+        }
+        let beyond_two = |c: usize| self.cands[c].count_ones() - 2;
+        if wide.iter().map(|&c| beyond_two(c)).sum::<u32>() < 2 {
+            return None;
+        }
+        let fits = self.fits_per_house();
+        // Each wide cell's ways to pick its extras, in `subsets` order.
+        let ways: Vec<Vec<u16>> = wide
+            .iter()
+            .map(|&c| subsets(self.cands[c], beyond_two(c)).collect())
+            .collect();
+        let mut extras = [0u16; MOST];
+        let extras = &mut extras[..wide.len()];
+        for k in 0..ways.iter().map(Vec::len).product() {
+            // `k` in mixed radix: the first cell's way changes slowest.
+            let mut rest = k;
+            for (x, w) in extras.iter_mut().zip(&ways).rev() {
+                *x = w[rest % w.len()];
+                rest /= w.len();
+            }
+            if leaves_a_bug(fits, &wide, extras)
+                && let Some(step) = self.ruled_out_by_every_extra(&wide, extras)
+            {
+                return Some(step);
+            }
+        }
+        None
+    }
+
+    /// The BUG+n step for extras `extras[i]` in cell `wide[i]`, if they
+    /// all rule out something. An extra rules out the other digits of its
+    /// own cell, and its own digit in every cell that sees it.
+    fn ruled_out_by_every_extra(&self, wide: &[usize], extras: &[u16]) -> Option<Step> {
+        let each: Vec<(usize, usize)> = wide
+            .iter()
+            .zip(extras)
+            .flat_map(|(&e, &x)| bits(x).map(move |d| (e, d)))
+            .collect();
+        // An extra never rules itself out, so none is removed.
+        let rules_out =
+            |(e, x): (usize, usize), c, d| (e == c && x != d) || (x == d && e != c && sees(e, c));
+        let removals: Vec<(usize, u16)> = (0..CELLS)
+            .map(|c| {
+                let mask = bits(self.cands[c])
+                    .filter(|&d| each.iter().all(|&extra| rules_out(extra, c, d)))
+                    .fold(0, |m, d| m | 1 << d);
+                (c, mask)
+            })
+            .filter(|&(_, mask)| mask != 0)
+            .collect();
+        if removals.is_empty() {
+            return None;
+        }
+        let why = self.why(|| {
+            let cells = wide
+                .iter()
+                .map(|&c| format!("{} with {}", rc(c), digit_list(self.cands[c])));
+            let named = each.iter().map(|&(e, x)| format!("{x} in {}", rc(e)));
+            // Cells losing the same digits are named together.
+            let mut groups: Vec<(u16, Vec<usize>)> = Vec::new();
+            for &(c, mask) in &removals {
+                match groups.iter_mut().find(|(m, _)| *m == mask) {
+                    Some((_, cells)) => cells.push(c),
+                    None => groups.push((mask, vec![c])),
+                }
+            }
+            let cuts = groups.iter().map(|(mask, cells)| {
+                format!("{} can't be {}", cell_list(cells), digit_choice(*mask))
+            });
+            format!(
+                "Every empty cell fits two digits, except {}. One of the extras, {}, must be \
+             true, or the rest would be a BUG, with no solution or several (BUG+n). So {}.",
+                clauses(cells),
+                listing(named, "and"),
+                clauses(cuts),
+            )
+        });
+        let pattern = self.pattern(|| Pattern {
+            cells: wide.to_vec(),
+            marks: wide
+                .iter()
+                .zip(extras)
+                .flat_map(|(&c, &x)| self.marks([c], x, Role::Key))
+                .collect(),
+            ..Pattern::default()
+        });
+        self.eliminating(Technique::BugPlusN, removals, pattern, why)
+    }
+
+    /// How many cells of each house each digit fits.
+    fn fits_per_house(&self) -> Fits {
+        let mut fits = [[0; N + 1]; 3 * N];
+        for (h, house) in HOUSES.iter().enumerate() {
+            for &c in house {
+                for d in bits(self.cands[usize::from(c)]) {
+                    fits[h][d] += 1;
+                }
+            }
+        }
+        fits
+    }
+}
+
+/// For each house, how many of its cells each digit fits.
+type Fits = [[u8; N + 1]; 3 * N];
+
+/// Whether taking `extras[i]` out of cell `wide[i]`, for each `i`, leaves
+/// every digit fitting zero or two cells of every house, where now it
+/// fits as `fits` counts.
+fn leaves_a_bug(mut fits: Fits, wide: &[usize], extras: &[u16]) -> bool {
+    for (&c, &x) in wide.iter().zip(extras) {
+        for h in [row_of(c), N + col_of(c), 2 * N + box_of_cell(c)] {
+            for d in bits(x) {
+                fits[h][d] -= 1;
+            }
+        }
+    }
+    fits.iter().flatten().all(|&k| matches!(k, 0 | 2))
+}
+
+/// Items with "and"s of their own, kept apart by commas: "a, b, and c".
+fn clauses(items: impl IntoIterator<Item = String>) -> String {
+    let items: Vec<String> = items.into_iter().collect();
+    match items.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{}, and {last}", rest.join(", ")),
+        _ => items.concat(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::logic::testing::{removals, staged};
     use crate::logic::{Effect, Grid, Mark, Role, Technique};
-    use crate::sudoku::{N, idx};
+    use crate::sudoku::{CELLS, N, idx, test_board};
 
     fn marks(cells: &[usize], digits: &[u8], role: Role) -> Vec<Mark> {
         cells
@@ -744,5 +882,100 @@ mod tests {
         cells[4].1 = &[1, 2, 9];
         assert!(staged(&cells).bug_plus_one().is_none());
         assert!(bug_grid().bug_plus_one().is_some());
+    }
+
+    /// Every cell empty, fitting its digit in `test_board`'s solution and the
+    /// next digit round (9 to 1): each digit fits exactly twice in every row,
+    /// column and box. Then the extras.
+    fn bug_board(extras: &[(usize, u8)]) -> Grid {
+        let s = test_board().1;
+        let mut cands: [u16; CELLS] = std::array::from_fn(|c| 1 << s[c] | 1 << (s[c] % 9 + 1));
+        for &(c, d) in extras {
+            cands[c] |= 1 << d;
+        }
+        Grid::with_candidates(&[0; CELLS], &cands)
+    }
+
+    /// Row 1 of the solution is 5 3 4 6 7 8 9 1 2: r1c1 fits 5 and 6,
+    /// r1c5 7 and 8. Both get an extra 9.
+    fn shared_extra_board() -> Grid {
+        bug_board(&[(idx(0, 0), 9), (idx(0, 4), 9)])
+    }
+
+    #[test]
+    fn bug_plus_n_removes_a_shared_extra_digit() {
+        // One of the 9s is true, so the rest of row 1 can't be 9.
+        let step = shared_extra_board().bug_plus_n();
+        let s = step.as_ref().unwrap();
+        assert_eq!(s.technique, Technique::BugPlusN);
+        assert_eq!(s.pattern.cells, [idx(0, 0), idx(0, 4)]);
+        assert_eq!(
+            s.pattern.marks,
+            marks(&[idx(0, 0), idx(0, 4)], &[9], Role::Key)
+        );
+        assert!(s.why.contains("(BUG+n)"), "{}", s.why);
+        assert_eq!(
+            s.why,
+            "Every empty cell fits two digits, except r1c1 with 5, 6 and 9, and r1c5 with \
+             7, 8 and 9. One of the extras, 9 in r1c1 and 9 in r1c5, must be true, or the \
+             rest would be a BUG, with no solution or several (BUG+n). So r1c6 and r1c7 \
+             can't be 9."
+        );
+        assert_eq!(removals(step), [(idx(0, 5), 1 << 9), (idx(0, 6), 1 << 9)]);
+    }
+
+    #[test]
+    fn bug_plus_n_keeps_a_cell_to_its_extras() {
+        // r1c1 fits 5, 6, 8 and 9; without the 8 and the 9 it's a BUG.
+        let step = bug_board(&[(idx(0, 0), 8), (idx(0, 0), 9)]).bug_plus_n();
+        let s = step.as_ref().unwrap();
+        assert_eq!(s.pattern.cells, [idx(0, 0)], "the cell once");
+        assert_eq!(s.pattern.marks, marks(&[idx(0, 0)], &[8, 9], Role::Key));
+        assert!(
+            s.why.ends_with("(BUG+n). So r1c1 can't be 5 or 6."),
+            "{}",
+            s.why
+        );
+        assert_eq!(removals(step), [(idx(0, 0), 1 << 5 | 1 << 6)]);
+    }
+
+    #[test]
+    fn bug_plus_n_rules_out_what_every_extra_does() {
+        // If r1c1 were 5, it wouldn't be 9, and r1c5, which sees it,
+        // wouldn't be 5: neither extra would be true.
+        let step = bug_board(&[(idx(0, 0), 9), (idx(0, 4), 5)]).bug_plus_n();
+        assert_eq!(removals(step), [(idx(0, 0), 1 << 5)]);
+    }
+
+    #[test]
+    fn bug_plus_n_leaves_bug_plus_one_alone() {
+        assert!(bug_grid().bug_plus_n().is_none());
+    }
+
+    #[test]
+    fn bug_plus_n_needs_a_bug_underneath() {
+        // r9c9 fits 9 and 2, not 9 and 1: row 9 fits 2 three times and 1
+        // once, and no extra in row 1 can mend that.
+        let mut grid = shared_extra_board();
+        grid.cands[idx(8, 8)] = 1 << 9 | 1 << 2;
+        assert!(grid.bug_plus_n().is_none());
+    }
+
+    #[test]
+    fn bug_plus_n_looks_at_four_cells_at_most() {
+        // An extra 9 in each of r1c1 to r1c4, then r1c1 to r1c5.
+        let nines: Vec<(usize, u8)> = (0..5).map(|c| (idx(0, c), 9)).collect();
+        assert_eq!(
+            removals(bug_board(&nines[..4]).bug_plus_n()),
+            [(idx(0, 5), 1 << 9), (idx(0, 6), 1 << 9)]
+        );
+        assert!(bug_board(&nines).bug_plus_n().is_none());
+    }
+
+    #[test]
+    fn bug_plus_n_waits_for_singles() {
+        let mut grid = shared_extra_board();
+        grid.cands[idx(8, 8)] = 1 << 9;
+        assert!(grid.bug_plus_n().is_none());
     }
 }

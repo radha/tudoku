@@ -459,6 +459,25 @@ pub fn lesson(t: Technique) -> Lesson {
             ],
             roles: ("three-way cell", ""),
         },
+        BugPlusN => Lesson {
+            setup: &[
+                "Look for a board where every empty cell fits exactly two digits, except a few cells that fit three or more.",
+                "From each of those cells, set aside digits until it fits only two: one from a cell that fits three, two from a cell that fits four, and so on. These are the extra digits.",
+                "Choose the extra digits so that what's left is a BUG: in every row, column and box, each digit not yet placed there fits in exactly two cells.",
+                "There must be two or more extra digits. A lone extra digit would simply go in its cell.",
+            ],
+            logic: &[
+                "Suppose no extra digit went in its cell. Then every empty cell would be one of the two digits left in it, and the board would be a BUG.",
+                "A BUG has no solution or several, but a proper puzzle has exactly one. So at least one extra digit goes in its cell.",
+            ],
+            result: &[
+                "If an extra digit goes in its cell, that cell can't be any of its other digits, and no cell that sees it can be the extra digit. Say the extra digit rules those out.",
+                "At least one extra digit goes in its cell, so a digit that every extra digit rules out in some cell can't go in that cell: remove it.",
+                "When the extra digits are all in one cell, that cell must be one of them: remove its other digits.",
+                "When the extra digits are all one digit, X, one of their cells is X: remove X from every cell that sees all of them.",
+            ],
+            roles: ("extra digit", ""),
+        },
         Jellyfish => Lesson {
             setup: &[
                 "Find four rows where a digit fits in only two, three or four cells each.",
@@ -734,6 +753,7 @@ pub fn gist(t: Technique) -> &'static str {
         RemotePair => "cells fitting the same two digits, coloured A and B",
         SimpleColouring => "one digit's partners, joined up and coloured A and B",
         BugPlusOne => "every empty cell fits two digits but one fits three",
+        BugPlusN => "a BUG once two or more extra digits are set aside",
         Jellyfish => "an X-Wing on four rows and four columns",
         FinnedSwordfish => "a Swordfish on three rows or columns, plus fins in one box",
         WXYZWing => "a pivot and three cells fitting four digits, one loose",

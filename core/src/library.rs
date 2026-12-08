@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn columns_hold_every_technique_once_by_level() {
         let counts: Vec<usize> = Difficulty::ALL.iter().map(|&d| column(d).len()).collect();
-        assert_eq!(counts, [3, 6, 13, 11, 10]);
+        assert_eq!(counts, [3, 6, 13, 12, 10]);
         let all: Vec<Technique> = Difficulty::ALL
             .iter()
             .flat_map(|&d| column(d).iter().copied())
@@ -96,8 +96,8 @@ mod tests {
     fn left_and_right_keep_the_row_or_take_the_last() {
         assert_eq!(map_move(Skyscraper, 0, -1), HiddenPair, "row 4 to row 4");
         assert_eq!(map_move(Skyscraper, 0, 1), FinnedXWing);
-        // Master's row 11 to Hard, which has 13.
-        assert_eq!(map_move(FinnedJellyfish, 0, -1), UniqueRectangle3);
+        // Master's row 12 to Hard, which has 13.
+        assert_eq!(map_move(FinnedJellyfish, 0, -1), UniqueRectangle4);
         assert_eq!(map_move(XYWing, 0, -1), HiddenTriple, "Medium has 6");
         assert_eq!(
             map_move(HiddenSingle, 0, -1),
@@ -114,6 +114,8 @@ mod tests {
         assert_eq!(turn(UniqueRectangle4, 1), HiddenRectangle);
         assert_eq!(turn(HiddenRectangle, 1), Swordfish, "crosses into Master");
         assert_eq!(turn(Swordfish, -1), HiddenRectangle);
+        assert_eq!(turn(BugPlusOne, 1), BugPlusN);
+        assert_eq!(turn(BugPlusN, 1), Jellyfish);
         assert_eq!(turn(FullHouse, -1), FullHouse);
         assert_eq!(turn(DeathBlossom, 1), AicWithAls);
         assert_eq!(turn(AicWithAls, 1), AicWithAls);
@@ -123,7 +125,7 @@ mod tests {
     fn places_count_from_one() {
         assert_eq!(place(FullHouse), 1);
         assert_eq!(place(Skyscraper), 13);
-        assert_eq!(place(DeathBlossom), 42);
-        assert_eq!(place(AicWithAls), 43);
+        assert_eq!(place(DeathBlossom), 43);
+        assert_eq!(place(AicWithAls), 44);
     }
 }
