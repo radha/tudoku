@@ -1,47 +1,48 @@
+ 0:54  up 4 days,  4:50, 2 users, load averages: 2.89 5.09 3.90
 practice search, 8 cores, median of 5 (and the slowest)
-full house           Easy      1.68ms   1.77ms
-naked single         Easy      1.67ms   1.69ms
-hidden single        Easy      1.66ms   1.68ms
-pointing             Medium    1.66ms   1.68ms
-claiming             Medium    3.01ms   3.18ms
-naked pair           Medium    1.68ms   3.34ms
-hidden pair          Medium    1.77ms   6.15ms
-naked triple         Medium   15.78ms  34.85ms
-hidden triple        Medium   39.55ms  59.31ms
-naked quad           Hard     79.64ms 217.16ms
-hidden quad          Hard    705.57ms    1.00s
-X-Wing               Hard      1.72ms   2.97ms
-Skyscraper           Hard      1.58ms   1.59ms
-2-String Kite        Hard      1.86ms   2.84ms
-Crane                Hard     12.96ms  22.74ms
-Empty Rectangle      Hard      6.07ms  14.18ms
-XY-Wing              Hard      1.58ms   3.40ms
-Unique Rectangle 1   Hard      3.15ms   7.85ms
-Unique Rectangle 2   Hard     14.25ms  38.31ms
-Unique Rectangle 3   Hard     21.98ms  56.91ms
-Unique Rectangle 4   Hard     21.87ms  36.86ms
-Hidden Rectangle     Hard     17.75ms  31.50ms
-Swordfish            Master    6.08ms  35.41ms
-XYZ-Wing             Master    3.17ms  21.60ms
-W-Wing               Master    1.94ms   2.57ms
-finned X-Wing        Master    2.54ms  37.76ms
-Remote Pair          Master  206.77ms 762.98ms
-Simple Colouring     Master   25.99ms  55.19ms
-BUG+1                Master    3.71ms  15.87ms
-BUG+n                Master   51.98ms  76.11ms
-Jellyfish            Master  139.48ms    1.01s
-finned Swordfish     Master    3.86ms  23.16ms
-WXYZ-Wing            Master    3.11ms  11.62ms
-finned Jellyfish     Master  312.88ms    1.01s
-Extended Rectangle   Master   69.33ms 256.60ms
-Unique Loop          Master  166.56ms 382.63ms
-X-Chain              Zen       6.75ms  38.01ms
-Grouped X-Chain      Zen       6.26ms  11.60ms
-3D Medusa            Zen       2.56ms   6.00ms
-XY-Chain             Zen       3.10ms   5.56ms
-AIC                  Zen       5.88ms   8.69ms
-ALS-XZ               Zen      13.04ms  37.14ms
-ALS-XY-Wing          Zen      12.92ms  23.11ms
-Sue de Coq           Zen       22.52s   23.64s
-Death Blossom        Zen     449.19ms 506.25ms
-AIC with ALS         Zen      19.89ms  25.14ms
+full house           Easy      1.59ms   1.63ms
+naked single         Easy      1.64ms   1.64ms
+hidden single        Easy      1.64ms   1.64ms
+pointing             Medium    1.63ms   1.64ms
+claiming             Medium    1.63ms   1.66ms
+naked pair           Medium    1.65ms   2.22ms
+hidden pair          Medium    2.26ms   6.14ms
+naked triple         Medium    4.60ms  43.26ms
+hidden triple        Medium   27.78ms 145.33ms
+naked quad           Hard    121.52ms 253.83ms
+hidden quad          Hard    289.32ms 606.48ms
+X-Wing               Hard      3.93ms   4.99ms
+Skyscraper           Hard      1.58ms   1.60ms
+2-String Kite        Hard      1.62ms   7.32ms
+Crane                Hard      7.79ms  26.44ms
+Empty Rectangle      Hard      4.48ms   8.33ms
+XY-Wing              Hard      1.60ms   1.61ms
+Unique Rectangle 1   Hard      5.28ms  17.62ms
+Unique Rectangle 2   Hard     25.82ms  43.92ms
+Unique Rectangle 3   Hard      7.18ms  17.29ms
+Unique Rectangle 4   Hard     22.97ms  33.85ms
+Hidden Rectangle     Hard      9.23ms  21.86ms
+Swordfish            Master   13.74ms  30.86ms
+XYZ-Wing             Master    6.13ms  11.66ms
+W-Wing               Master    1.75ms   5.25ms
+finned X-Wing        Master    5.37ms  15.40ms
+Remote Pair          Master  145.89ms 739.05ms
+Simple Colouring     Master    5.92ms  27.86ms
+BUG+1                Master   12.35ms  15.36ms
+BUG+n                Master   74.46ms 270.76ms
+Jellyfish            Master     1.76s    2.77s
+finned Swordfish     Master    2.66ms  18.08ms
+WXYZ-Wing            Master    5.13ms  11.68ms
+finned Jellyfish     Master  134.34ms 613.69ms
+Extended Rectangle   Master   38.30ms 129.98ms
+Unique Loop          Master   90.18ms 254.59ms
+X-Chain              Zen       9.33ms  27.37ms
+Grouped X-Chain      Zen       9.03ms  16.83ms
+3D Medusa            Zen       1.60ms   2.44ms
+XY-Chain             Zen       3.65ms   8.35ms
+AIC                  Zen       2.77ms   4.58ms
+ALS-XZ               Zen       9.11ms  17.80ms
+ALS-XY-Wing          Zen      14.66ms  18.31ms
+Sue de Coq           Zen        3.89s   50.16s
+Death Blossom        Zen     177.42ms 670.56ms
+AIC with ALS         Zen      21.61ms  27.91ms
