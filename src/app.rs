@@ -1036,7 +1036,6 @@ impl App {
 
     /// The practice search found `deal`: play it as an ordinary game at
     /// its level, unless the search was stopped meanwhile.
-    #[allow(dead_code)] // The event loop calls it from the next commit on.
     pub fn practice_found(&mut self, deal: Deal) {
         if self.practising.is_none() {
             return;

@@ -21,3 +21,10 @@ Results from 2026-12-08 (8 threads, about 30 s each) are in `results/`:
 
 Easy strategies are counted over 50,000 Easy-dug puzzles, the rest over
 200,000 dug to minimal.
+
+After the build, `cargo run --release --bin practice_times` times the real
+`deal::Search` for every strategy (median and slowest of five) on the
+owner's Mac, 8 cores, with other apps busy (load average 4-8):
+`results/practice-times.txt`. Everything but Sue de Coq comes back in a
+median of 1.2 s or less (Hidden Quad 1.19 s, Death Blossom 0.93 s, Remote
+Pair 0.66 s); Sue de Coq takes a median of 13 s, slowest 23 s.

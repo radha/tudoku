@@ -116,6 +116,10 @@ level, easiest first, with a one-line gist of the highlighted one.
 - `←` `→` step through the example; `↑` `↓` go to the previous or next
   strategy, so you can read them all in order.
 - `Esc` goes back to the map, and from there to the title screen.
+- `d` deals a real game that uses the strategy on screen, to practise it:
+  an ordinary game at its level, or a harder one if nothing turns up
+  within a second. Rare ones can take a few seconds (Sue de Coq longer);
+  `Esc` stops the search.
 
 It's on the title screen (`m` gets you there mid-game), and reading it
 doesn't touch your saved game, your best times or the 🎓 counter.

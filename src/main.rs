@@ -268,6 +268,7 @@ fn event_loop(
     // second, a header message expiring), not on a fixed tick.
     let mut dirty = true;
     let mut shown = Shown::default();
+    let mut search: Option<deal::Search> = None;
 
     while !stop.load(Ordering::Relaxed) {
         app.autosave();
@@ -286,6 +287,19 @@ fn event_loop(
                 }
             };
             app.start_game(Game::new(level, dealt.puzzle, dealt.solution));
+            dirty = true;
+        }
+        // A practice search runs beside the loop: started, replaced or
+        // stopped (dropping it stops and joins its workers) to match the
+        // app, and looked at on every pass.
+        match search_change(app.practising, search.as_ref().map(deal::Search::technique)) {
+            SearchChange::Start(t) => search = Some(deal::Search::start(t)),
+            SearchChange::Stop => search = None,
+            SearchChange::Keep => {}
+        }
+        if let Some(found) = search.as_ref().and_then(deal::Search::poll) {
+            search = None;
+            app.practice_found(found);
             dirty = true;
         }
 
@@ -356,6 +370,30 @@ const MESSAGE_TTL: Duration = Duration::from_secs(4);
 /// looked at when `poll` returns, and the autosave wants a look-in.
 const MAX_WAIT: Duration = Duration::from_secs(1);
 
+/// The longest the loop sleeps while a practice search runs, so a puzzle
+/// it finds is on screen soon after.
+const SEARCH_POLL: Duration = Duration::from_millis(50);
+
+/// What to do with the practice search to match what the app wants.
+#[derive(Debug, PartialEq, Eq)]
+enum SearchChange {
+    Keep,
+    Start(Technique),
+    Stop,
+}
+
+/// How to bring the practice search running for `running` in line with
+/// the app wanting one for `wanted`: start one for a technique wanted and
+/// not already searched for (replacing any other), stop one nobody wants.
+fn search_change(wanted: Option<Technique>, running: Option<Technique>) -> SearchChange {
+    match (wanted, running) {
+        (Some(t), Some(r)) if t == r => SearchChange::Keep,
+        (Some(t), _) => SearchChange::Start(t),
+        (None, Some(_)) => SearchChange::Stop,
+        (None, None) => SearchChange::Keep,
+    }
+}
+
 /// The time-dependent parts of the screen as last drawn.
 #[derive(Default, PartialEq)]
 struct Shown {
@@ -396,6 +434,9 @@ fn running(g: &Game) -> bool {
 /// [`MAX_WAIT`].
 fn next_wake(app: &App) -> Duration {
     let mut wait = MAX_WAIT;
+    if app.practising.is_some() {
+        wait = SEARCH_POLL;
+    }
     // Nothing time-dependent is drawn behind the example screen, so the 1 s
     // cap is only for the stop flag and autosave. The clock itself keeps running.
     if let Some(g) = app.game.as_ref().filter(|g| !header_hidden(app, g)) {
@@ -498,5 +539,38 @@ fn main() {
     if let Err(e) = run() {
         eprintln!("tudoku: {e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_search_follows_the_request() {
+        use SearchChange::{Keep, Start, Stop};
+        use Technique::{Crane, XWing};
+        let cases = [
+            ((None, None), Keep),
+            ((Some(XWing), None), Start(XWing)),
+            ((Some(XWing), Some(XWing)), Keep),
+            ((Some(Crane), Some(XWing)), Start(Crane)),
+            ((None, Some(XWing)), Stop),
+        ];
+        for ((wanted, running), change) in cases {
+            assert_eq!(
+                search_change(wanted, running),
+                change,
+                "{wanted:?} {running:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn next_wake_polls_while_searching() {
+        let mut app = App::new(Store::none());
+        assert_eq!(next_wake(&app), MAX_WAIT);
+        app.practising = Some(Technique::XWing);
+        assert!(next_wake(&app) <= SEARCH_POLL);
     }
 }
