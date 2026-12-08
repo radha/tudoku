@@ -4,6 +4,12 @@
 //! by the human-style solver in `logic`. Every puzzle has exactly one
 //! solution and can be finished by logic alone — no guessing, ever.
 
+use std::num::NonZero;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
 use rand::Rng;
 
 use crate::logic::{self, Grade, Technique};
@@ -149,6 +155,116 @@ pub fn deal<R: Rng>(level: Difficulty, rng: &mut R) -> Deal {
     }
 }
 
+/// How long a practice search keeps to the strategy's own level before it
+/// also takes puzzles from harder ones.
+pub const WIDEN_AFTER: Duration = Duration::from_secs(1);
+
+/// Whether a puzzle graded `grade` suits practising `t`: its solve uses
+/// `t`, and its hardest step is at `t`'s level, or, once `wide`, at any
+/// level (which can only be `t`'s or harder, since it uses `t`).
+pub fn suits(t: Technique, grade: &Grade, wide: bool) -> bool {
+    grade.uses(t) && (wide || level_of(grade.hardest) == level_of(t))
+}
+
+/// One attempt at a puzzle for practising `t`: dig as `deal` does for
+/// `t`'s level and keep the puzzle if it suits.
+fn try_practice<R: Rng>(t: Technique, wide: bool, rng: &mut R) -> Option<Deal> {
+    let level = level_of(t);
+    let solution = sudoku::full_solution(rng);
+    let puzzle = sudoku::dig(&solution, level.holes(), rng);
+    let ceiling = if wide {
+        *Technique::ALL.last().expect("there are techniques")
+    } else {
+        level.ceiling()
+    };
+    let grade = logic::grade_within(&puzzle, ceiling)?;
+    suits(t, &grade, wide).then_some(Deal {
+        puzzle,
+        solution,
+        grade,
+    })
+}
+
+/// Deal a puzzle for practising `t` on this thread: one that suits `t` at
+/// its own level until `widen_at`, at any level after. `None` once `stop`
+/// is set, which is looked at before every attempt.
+pub fn practice<R: Rng>(
+    t: Technique,
+    rng: &mut R,
+    widen_at: Instant,
+    stop: &AtomicBool,
+) -> Option<Deal> {
+    while !stop.load(Ordering::Relaxed) {
+        if let Some(deal) = try_practice(t, Instant::now() >= widen_at, rng) {
+            return Some(deal);
+        }
+    }
+    None
+}
+
+/// A search for a puzzle to practise one technique, on every core. The
+/// first worker to find one hands it over and stops the rest. Dropping the
+/// search stops and joins every worker, each within one attempt.
+pub struct Search {
+    technique: Technique,
+    stop: Arc<AtomicBool>,
+    found: mpsc::Receiver<Deal>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl Search {
+    /// Start searching for a puzzle that suits `t`: one worker per core,
+    /// all widening together `WIDEN_AFTER` from now.
+    pub fn start(t: Technique) -> Search {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (send, found) = mpsc::channel();
+        let widen_at = Instant::now() + WIDEN_AFTER;
+        let cores = thread::available_parallelism().map_or(1, NonZero::get);
+        let workers = (0..cores)
+            .map(|_| {
+                let stop = Arc::clone(&stop);
+                let send = send.clone();
+                thread::Builder::new()
+                    .name("practice".into())
+                    .spawn(move || {
+                        if let Some(deal) = practice(t, &mut rand::rng(), widen_at, &stop) {
+                            stop.store(true, Ordering::Relaxed);
+                            // The search may already be gone.
+                            let _ = send.send(deal);
+                        }
+                    })
+                    .expect("spawn a practice worker")
+            })
+            .collect();
+        Search {
+            technique: t,
+            stop,
+            found,
+            workers,
+        }
+    }
+
+    /// The technique this search is for.
+    pub fn technique(&self) -> Technique {
+        self.technique
+    }
+
+    /// The puzzle found, if one has been yet. Never waits.
+    pub fn poll(&self) -> Option<Deal> {
+        self.found.try_recv().ok()
+    }
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for worker in self.workers.drain(..) {
+            // A worker that panicked has stopped all the same.
+            let _ = worker.join();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +354,84 @@ mod tests {
             assert!(level.accepts(d.grade.hardest), "{level:?}");
             assert_eq!(logic::grade(&d.puzzle), Some(d.grade));
         }
+    }
+
+    fn far() -> Instant {
+        Instant::now() + Duration::from_secs(3600)
+    }
+
+    #[test]
+    fn suits_wants_the_strategy_and_its_level_until_wide() {
+        let bit = |t: Technique| 1u64 << (t as u64);
+        let zen = Grade {
+            hardest: Technique::Aic,
+            steps: 0,
+            used: bit(Technique::XWing) | bit(Technique::Aic),
+        };
+        assert!(!suits(Technique::XWing, &zen, false));
+        assert!(suits(Technique::XWing, &zen, true));
+        assert!(suits(Technique::Aic, &zen, false));
+        assert!(!suits(Technique::Swordfish, &zen, true), "not used");
+    }
+
+    #[test]
+    fn a_practice_deal_uses_the_strategy_at_its_level() {
+        let mut rng = StdRng::seed_from_u64(8);
+        let stop = AtomicBool::new(false);
+        use Technique::*;
+        for t in [HiddenSingle, Pointing, XYWing, WWing, Aic] {
+            let d = practice(t, &mut rng, far(), &stop).unwrap();
+            assert!(d.grade.uses(t), "{t:?}");
+            assert_eq!(level_of(d.grade.hardest), level_of(t), "{t:?}");
+            assert!(sudoku::is_unique(&d.puzzle), "{t:?}");
+            assert_eq!(sudoku::solve_one(&d.puzzle), Some(d.solution));
+            assert_eq!(logic::grade(&d.puzzle), Some(d.grade));
+        }
+    }
+
+    #[test]
+    fn a_wide_practice_deal_may_come_from_a_harder_level() {
+        // Widened from the start. Most X-Wing puzzles at any level are
+        // harder than Hard (about 69% in the spike), so a few deals find one.
+        let mut rng = StdRng::seed_from_u64(10);
+        let stop = AtomicBool::new(false);
+        let harder = (0..20).any(|_| {
+            let d = practice(Technique::XWing, &mut rng, Instant::now(), &stop).unwrap();
+            assert!(d.grade.uses(Technique::XWing));
+            level_of(d.grade.hardest) > Difficulty::Hard
+        });
+        assert!(harder);
+    }
+
+    #[test]
+    fn a_practice_deal_gives_up_when_told_to_stop() {
+        let stop = AtomicBool::new(true);
+        let mut rng = StdRng::seed_from_u64(9);
+        assert!(practice(Technique::SueDeCoq, &mut rng, far(), &stop).is_none());
+    }
+
+    #[test]
+    fn a_search_finds_a_puzzle_on_its_own() {
+        let search = Search::start(Technique::HiddenSingle);
+        assert_eq!(search.technique(), Technique::HiddenSingle);
+        let started = Instant::now();
+        let d = loop {
+            if let Some(d) = search.poll() {
+                break d;
+            }
+            assert!(started.elapsed() < Duration::from_secs(30), "nothing found");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(d.grade.uses(Technique::HiddenSingle));
+    }
+
+    #[test]
+    fn dropping_a_search_stops_its_workers() {
+        let search = Search::start(Technique::SueDeCoq);
+        std::thread::sleep(Duration::from_millis(50));
+        let started = Instant::now();
+        drop(search); // joins every worker
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     /// FNV-1a over `bytes`, from `h`: stable across toolchains, unlike
