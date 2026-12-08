@@ -539,7 +539,12 @@ impl App {
     fn steps_view(&self) -> Option<StepsView> {
         let (t, _) = self.lesson_shown()?;
         let ex = self.example.as_ref().filter(|ex| ex.step.technique == t)?;
-        Some(ui::tutor::steps_view(ex))
+        let keys = if self.library.is_some() {
+            ui::tutor::LIBRARY_KEY_ROWS
+        } else {
+            ui::tutor::EXPLAIN_KEY_ROWS
+        };
+        Some(ui::tutor::steps_view(ex, keys))
     }
 
     /// PgUp, PgDn, Home, End and the wheel: scroll the lesson's steps, no

@@ -677,6 +677,7 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         ("", "t once more shows it on your board"),
         ("", "a does it for me  •  Esc closes the tutor"),
         ("Learn", "6 on the title menu: the techniques library"),
+        ("", "d on a technique: a game to practise it"),
         ("Scroll", "a lesson's steps: PgUp PgDn or the wheel"),
         ("", "Home to the first step, End to the last"),
         ("New", "N (capital) — fresh puzzle, same level"),
@@ -712,6 +713,23 @@ fn draw_help(frame: &mut Frame, area: Rect) {
     )));
     let (_, inner) = popup(frame, area, 56, lines.len() as u16 + 2, "How to play  (?)");
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The practice search at work: what it looks for, and how to stop it.
+fn draw_searching(frame: &mut Frame, area: Rect, t: crate::logic::Technique) {
+    let (_, inner) = popup(frame, area, 52, 6, "Practice");
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from(""),
+            Line::styled(
+                format!("Looking for a puzzle with {}...", t.name()),
+                Style::default().fg(INK),
+            ),
+            Line::styled("Esc to stop", Style::default().fg(MUTED)),
+        ])
+        .alignment(Alignment::Center),
+        inner,
+    );
 }
 
 fn draw_paused(frame: &mut Frame, area: Rect) {
@@ -821,7 +839,13 @@ fn draw_confirm(frame: &mut Frame, area: Rect, app: &App, ask: Ask) -> (Rect, Re
             "Clear all your digits and notes?".to_string(),
             "The clock and mistakes carry on.".to_string(),
         ),
-        Ask::Practise(_) => ("", String::new(), String::new()),
+        Ask::Practise(t) => (
+            "New puzzle?",
+            format!("Deal a puzzle with {}?", t.name()),
+            app.at_stake().map_or_else(String::new, |g| {
+                format!("Your {} game so far will be lost.", g.difficulty.name())
+            }),
+        ),
     };
     let (r, inner) = popup(frame, area, 44, 10, title);
     frame.render_widget(
@@ -931,7 +955,7 @@ fn draw_overlay(frame: &mut Frame, area: Rect, app: &App, overlay: Overlay, hits
             push_hit(hits, no, Some(Action::Close));
         }
         Overlay::Stats => draw_stats(frame, area, app),
-        Overlay::Searching(_) => {}
+        Overlay::Searching(t) => draw_searching(frame, area, t),
     }
 }
 
@@ -1268,7 +1292,7 @@ fn draw_explain(
         frame: VIOLET,
     };
     tutor::draw_focus_board(frame, ox, oy, labels_y, &view);
-    let steps = tutor::steps_view(example);
+    let steps = tutor::steps_view(example, keys.len());
     let keys = tutor::lesson_keys(keys, steps.scrolls());
     let pane = lesson_pane(area);
     tutor::draw_lesson(frame, pane, example, &steps, (stage, scroll), &keys, hits);
@@ -1592,6 +1616,43 @@ mod tests {
     }
 
     #[test]
+    fn the_search_note_names_the_strategy() {
+        use crate::logic::Technique;
+        let mut app = App::new(Store::none());
+        app.library = Some(crate::library::Library::Map {
+            at: Technique::UniqueRectangle4,
+        });
+        app.overlays
+            .push(Overlay::Searching(Technique::UniqueRectangle4));
+        let screen = text(&draw(&app, MIN_W, MIN_H).0);
+        assert!(
+            screen.contains("Looking for a puzzle with Unique Rectangle 4..."),
+            "{screen}"
+        );
+        assert!(screen.contains("Esc to stop"), "{screen}");
+    }
+
+    #[test]
+    fn practice_confirm_names_the_strategy_and_the_cost() {
+        use crate::app::Ask;
+        use crate::logic::Technique;
+        let mut app = App::new(Store::none());
+        let (p, s) = test_board();
+        app.start_game(Game::new(Difficulty::Hard, p, s));
+        app.apply(Action::Board(BoardAction::Digit(9)));
+        app.apply(Action::ToTitle);
+        assert!(app.at_stake().is_some(), "a saved game with a digit");
+        app.overlays
+            .push(Overlay::Confirm(Ask::Practise(Technique::XWing)));
+        let screen = text(&draw(&app, MIN_W, MIN_H).0);
+        assert!(screen.contains("Deal a puzzle with X-Wing?"), "{screen}");
+        assert!(
+            screen.contains("Your Hard game so far will be lost."),
+            "{screen}"
+        );
+    }
+
+    #[test]
     fn help_popup_lists_controls() {
         let mut app = app_with_game();
         app.overlays.push(Overlay::Help);
@@ -1607,6 +1668,7 @@ mod tests {
             "│  Learn  6 on the title menu: the techniques library",
             "│  Scroll a lesson's steps: PgUp PgDn or the wheel",
             "│         Home to the first step, End to the last",
+            "│         d on a technique: a game to practise it",
         ] {
             assert!(screen.contains(want), "{want}\n{screen}");
         }

@@ -181,7 +181,10 @@ fn draw_map(frame: &mut Frame, area: Rect, at: Technique, covered: bool, hits: &
         Span::styled(format!("  {}", gist(at)), Style::default().fg(INK)),
     ]));
     lines.push(Line::from(""));
-    lines.push(Line::styled(" Enter open   Esc back to the menu", muted));
+    lines.push(Line::styled(
+        " Enter open   d practise   Esc back to the menu",
+        muted,
+    ));
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
@@ -231,6 +234,32 @@ mod tests {
         assert!(screen.contains("Esc back to the menu"), "{screen}");
         assert!(screen.contains("LIBRARY"));
         assert!(!screen.contains("New game"), "the title menu is gone");
+    }
+
+    #[test]
+    fn the_map_offers_practise() {
+        let app = reading(Library::Map {
+            at: Technique::Skyscraper,
+        });
+        let screen = text(&draw(&app, MIN_W, MIN_H).0);
+        assert!(
+            screen.contains(" Enter open   d practise   Esc back to the menu"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn every_lesson_offers_practise_at_the_minimum_size() {
+        for &t in Technique::ALL {
+            let app = reading(Library::Lesson { at: t, stage: 0 });
+            let (lines, hits) = draw(&app, MIN_W, MIN_H);
+            let row = lines.iter().position(|l| l.contains("d    practise it"));
+            let row = row.unwrap_or_else(|| panic!("{t:?}\n{}", text(&lines)));
+            let clicks = hits
+                .iter()
+                .any(|h| h.rect.y == row as u16 && h.action == Some(Action::Practise));
+            assert!(clicks, "{t:?}: the key line deals");
+        }
     }
 
     #[test]
@@ -322,15 +351,19 @@ mod tests {
     #[test]
     fn a_lesson_draws_the_same_board_and_pane_as_the_tutor() {
         // Same example and stage through the tutor and through the library:
-        // every row must match, except the header's badge line and the key lines.
-        let t = Technique::XYWing;
+        // every row must match, except the header's badge line and the key
+        // lines. The library has one key more, so its steps window is a row
+        // shorter: a lesson that fits both windows shows the same rows.
+        let t = Technique::NakedPair;
         let library = draw(&reading(Library::Lesson { at: t, stage: 2 }), W, 50).0;
         let tutor = draw(&crate::ui::tutor::tests::app_explaining(t, 2), W, 50).0;
+        assert!(!library.iter().any(|l| l.contains("more")), "fits");
         let skip = [
             "TUDOKU",
             "show me",
             "back to solving",
             "other techniques",
+            "practise it",
             "back to the list",
         ];
         for (k, (a, b)) in library.iter().zip(&tutor).enumerate() {

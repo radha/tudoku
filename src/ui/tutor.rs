@@ -158,13 +158,19 @@ pub(super) const EXPLAIN_KEYS: [Key; 3] = [
 ];
 
 /// The keys beside a worked example in the library, and under it.
-pub(super) const LIBRARY_KEYS: [Key; 3] = [
+pub(super) const LIBRARY_KEYS: [Key; 4] = [
     STEP,
     Key {
         key: "↑ ↓",
         what: "other techniques",
         action: Action::LibraryTurn(1),
         back: Some(Action::LibraryTurn(-1)),
+    },
+    Key {
+        key: "d",
+        what: "practise it",
+        action: Action::Practise,
+        back: None,
     },
     Key {
         key: "Esc",
@@ -174,10 +180,10 @@ pub(super) const LIBRARY_KEYS: [Key; 3] = [
     },
 ];
 
-/// The key lines beside a lesson, but for the scroll keys: the tutor's and
-/// the library's lessons lay out alike.
-const LESSON_KEYS: usize = EXPLAIN_KEYS.len();
-const _: () = assert!(LIBRARY_KEYS.len() == LESSON_KEYS);
+/// The key lines beside the tutor's lesson, but for the scroll keys.
+pub(crate) const EXPLAIN_KEY_ROWS: usize = EXPLAIN_KEYS.len();
+/// The key lines beside a library lesson, but for the scroll keys.
+pub(crate) const LIBRARY_KEY_ROWS: usize = LIBRARY_KEYS.len();
 
 /// `keys` as a lesson offers them: with the scroll keys after the step
 /// keys when its steps scroll.
@@ -412,9 +418,9 @@ impl StepsView {
 }
 
 /// How `example`'s lesson lies in its pane. The window takes the rows the
-/// two edges, the legend, a blank row and the keys leave, less one for the
-/// scroll keys' line when the steps need more.
-pub(crate) fn steps_view(example: &Example) -> StepsView {
+/// two edges, the legend, a blank row and the pane's `keys` lines leave,
+/// less one for the scroll keys' line when the steps need more.
+pub(crate) fn steps_view(example: &Example, keys: usize) -> StepsView {
     let lesson = lesson(example.step.technique);
     let mut rows = Vec::new();
     let mut spans = Vec::new();
@@ -448,7 +454,7 @@ pub(crate) fn steps_view(example: &Example) -> StepsView {
     });
     let mut legend_lines = Vec::new();
     legend(&mut legend_lines, &lesson, &example.step);
-    let room = LESSON_ROWS.saturating_sub(2 + legend_lines.len() + 1 + LESSON_KEYS);
+    let room = LESSON_ROWS.saturating_sub(2 + legend_lines.len() + 1 + keys);
     let window = if rows.len() <= room {
         rows.len()
     } else {
