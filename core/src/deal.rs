@@ -113,7 +113,7 @@ pub fn level_of(t: Technique) -> Difficulty {
         | HiddenRectangle => Difficulty::Hard,
         Swordfish | XYZWing | WWing | FinnedXWing | RemotePair | SimpleColouring | BugPlusOne
         | BugPlusN | Jellyfish | FinnedSwordfish | WXYZWing | FinnedJellyfish
-        | ExtendedRectangle => Difficulty::Master,
+        | ExtendedRectangle | UniqueLoop => Difficulty::Master,
         XChain | GroupedXChain | Medusa | XYChain | Aic | AlsXz | AlsXyWing | SueDeCoq
         | DeathBlossom | AicWithAls => Difficulty::Zen,
     }

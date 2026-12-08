@@ -558,6 +558,23 @@ pub fn lesson(t: Technique) -> Lesson {
             ],
             roles: ("extra digit", "six cells"),
         },
+        UniqueLoop => Lesson {
+            setup: &[
+                "Find six or eight empty cells that all fit the same two digits and can be joined in a closed loop: each step goes to the next cell along a row, column or box, and the last step goes back to the first. These cells are the loop.",
+                "Check that every row, column and box holding cells of the loop holds exactly two of them.",
+                "All the cells of the loop but one fit only the two digits. That one fits at least one extra digit too.",
+            ],
+            logic: &[
+                "Suppose every cell of the loop held one of the two digits. A row, column or box holding loop cells holds exactly two, which see each other, so it would hold one of each digit.",
+                "Swapping the two digits all round the loop would keep that so, leaving every row, column and box with the same digits: the puzzle would have a second solution, as with the Unique Rectangle. A proper puzzle has only one.",
+            ],
+            result: &[
+                "So the cell with the extra digit can't be either of the two digits: remove both from it.",
+                "The loop may instead have two or more cells that fit just one extra digit besides the two, the same extra digit in each.",
+                "Then one of those cells must be the extra digit, or every cell of the loop would hold one of the two digits. Any cell that sees all of them can't be the extra digit.",
+            ],
+            roles: ("extra digit", "loop"),
+        },
         XChain => Lesson {
             setup: &[
                 "Pick a digit, and find a chain of cells where it fits. The first and last cells of the chain are its ends.",
@@ -776,6 +793,7 @@ pub fn gist(t: Technique) -> &'static str {
         WXYZWing => "a pivot and three cells fitting four digits, one loose",
         FinnedJellyfish => "a Jellyfish on four rows or columns, plus fins in one box",
         ExtendedRectangle => "a Unique Rectangle on six cells in two rows or columns",
+        UniqueLoop => "a Unique Rectangle on a closed loop of six or eight cells",
         XChain => "one digit's strong and weak links, chained",
         GroupedXChain => "an X-Chain whose links may also join groups of cells",
         Medusa => "Simple Colouring across a cell's two digits as well",
@@ -893,12 +911,13 @@ mod tests {
     #[test]
     fn each_term_is_explained_where_the_path_first_meets_it() {
         // (words that use the term, what its first lesson must say)
-        let terms: [(&[&str], &str); 5] = [
+        let terms: [(&[&str], &str); 6] = [
             (&["see", "sees", "seeing"], "same row, column or box"),
             (&["als", "alss"], "almost locked set"),
             (&["strong"], "strong link"),
             (&["cluster", "clusters"], "joined up"),
             (&["group", "groups"], "one box and one row or column"),
+            (&["loop", "loops"], "closed loop"),
         ];
         for (uses, says) in terms {
             let first = Technique::ALL.iter().find(|&&t| {

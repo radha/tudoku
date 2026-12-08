@@ -177,7 +177,7 @@ impl Grid {
     }
 
     /// For each digit, the cells where it is a candidate.
-    fn spots(&self) -> [Cells; 10] {
+    pub(super) fn spots(&self) -> [Cells; 10] {
         let mut spots = [0; 10];
         for (c, &m) in self.cands.iter().enumerate() {
             for d in bits(m) {

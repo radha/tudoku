@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn columns_hold_every_technique_once_by_level() {
         let counts: Vec<usize> = Difficulty::ALL.iter().map(|&d| column(d).len()).collect();
-        assert_eq!(counts, [3, 6, 13, 13, 10]);
+        assert_eq!(counts, [3, 6, 13, 14, 10]);
         let all: Vec<Technique> = Difficulty::ALL
             .iter()
             .flat_map(|&d| column(d).iter().copied())
@@ -85,6 +85,11 @@ mod tests {
             "no falling into Master"
         );
         assert_eq!(
+            map_move(UniqueLoop, 1, 0),
+            UniqueLoop,
+            "no falling into Zen"
+        );
+        assert_eq!(
             map_move(NakedQuad, -1, 0),
             NakedQuad,
             "no climbing into Medium"
@@ -99,6 +104,8 @@ mod tests {
         // Master's row 12 to Hard, which has 13.
         assert_eq!(map_move(FinnedJellyfish, 0, -1), UniqueRectangle4);
         assert_eq!(map_move(ExtendedRectangle, 0, -1), HiddenRectangle);
+        // Master's row 14 to Hard, which has 13.
+        assert_eq!(map_move(UniqueLoop, 0, -1), HiddenRectangle);
         assert_eq!(map_move(XYWing, 0, -1), HiddenTriple, "Medium has 6");
         assert_eq!(
             map_move(HiddenSingle, 0, -1),
@@ -118,7 +125,8 @@ mod tests {
         assert_eq!(turn(BugPlusOne, 1), BugPlusN);
         assert_eq!(turn(BugPlusN, 1), Jellyfish);
         assert_eq!(turn(FinnedJellyfish, 1), ExtendedRectangle);
-        assert_eq!(turn(ExtendedRectangle, 1), XChain, "crosses into Zen");
+        assert_eq!(turn(ExtendedRectangle, 1), UniqueLoop);
+        assert_eq!(turn(UniqueLoop, 1), XChain, "crosses into Zen");
         assert_eq!(turn(FullHouse, -1), FullHouse);
         assert_eq!(turn(DeathBlossom, 1), AicWithAls);
         assert_eq!(turn(AicWithAls, 1), AicWithAls);
@@ -128,7 +136,7 @@ mod tests {
     fn places_count_from_one() {
         assert_eq!(place(FullHouse), 1);
         assert_eq!(place(Skyscraper), 13);
-        assert_eq!(place(DeathBlossom), 44);
-        assert_eq!(place(AicWithAls), 45);
+        assert_eq!(place(DeathBlossom), 45);
+        assert_eq!(place(AicWithAls), 46);
     }
 }

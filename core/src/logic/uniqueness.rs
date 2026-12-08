@@ -4,10 +4,11 @@
 //! puzzle's one solution can't be using it.
 
 use super::{
-    Grid, Link, LinkKind, Pattern, Role, Step, Technique, bits, box_of_cell, cant_be, cell_list,
-    clauses, digit_choice, digit_list, house_name, listing, rc, sees, subsets,
+    Cells, Grid, HOUSE_CELLS, Link, LinkKind, Pattern, Role, Step, Technique, bits, box_of_cell,
+    cant_be, cell_list, cells_in, clauses, digit_choice, digit_list, house_name, listing, rc, sees,
+    subsets,
 };
-use crate::sudoku::{CELLS, HOUSES, N, col_of, idx, peers, row_of};
+use crate::sudoku::{ALL_DIGITS, CELLS, HOUSES, N, col_of, idx, peers, row_of};
 
 impl Grid {
     /// Four cells in two rows, two columns and two boxes, all fitting
@@ -589,27 +590,20 @@ impl Grid {
         extras.sort_unstable();
         extras.into_iter().find_map(|(_, z)| {
             let holders = fitting(z);
-            let removals: Vec<(usize, u16)> = peers(holders[0])
-                .filter(|&c| self.cands[c] & 1 << z != 0 && holders.iter().all(|&h| sees(c, h)))
-                .map(|c| (c, 1 << z))
-                .collect();
+            let removals = self.seeing_all(&holders, z);
             if removals.is_empty() {
                 return None;
             }
             let digits = all & !(1 << z);
             let why = self.why(|| {
-                let neither = if holders.len() == 2 {
-                    "neither"
-                } else {
-                    "none"
-                };
                 format!(
-                    "{} fit only {}, besides {z} in {}. If {neither} were {z}, {} could swap \
+                    "{} fit only {}, besides {z} in {}. If {} were {z}, {} could swap \
                  their digits in the six cells for a second solution, but the puzzle has just \
                  one (Extended Rectangle). So one of them is {z}, and {}.",
                     cell_list(&cells),
                     digit_list(digits),
                     cell_list(&holders),
+                    neither(&holders),
                     line_names(lines),
                     cant_be(&removals),
                 )
@@ -625,6 +619,265 @@ impl Grid {
             });
             self.eliminating(Technique::ExtendedRectangle, removals, pattern, why)
         })
+    }
+
+    /// Removing `z` from every cell that fits it and sees all of `cells`.
+    fn seeing_all(&self, cells: &[usize], z: usize) -> Vec<(usize, u16)> {
+        peers(cells[0])
+            .filter(|&c| self.cands[c] & 1 << z != 0 && cells.iter().all(|&h| sees(c, h)))
+            .map(|c| (c, 1 << z))
+            .collect()
+    }
+
+    /// Six or eight empty cells fitting the same two digits, two in each
+    /// row, column and box they touch, joined in a closed loop, each step
+    /// to a cell in the same row, column or box. If they held only those
+    /// two digits, swapping them round the loop would give a second
+    /// solution. Every six-cell loop is looked at before any eight-cell one.
+    pub(super) fn unique_loop(&self) -> Option<Step> {
+        let spots = self.spots();
+        // The empty cells fitting exactly two digits, and three.
+        let (mut two, mut three): (Cells, Cells) = (0, 0);
+        for (c, m) in self.cands.iter().enumerate() {
+            match m.count_ones() {
+                2 => two |= 1 << c,
+                3 => three |= 1 << c,
+                _ => {}
+            }
+        }
+        let pairs = (1..=N).flat_map(|a| (a + 1..=N).map(move |b| (a, b)));
+        [6, 8].into_iter().find_map(|size| {
+            pairs.clone().find_map(|(a, b)| {
+                let pair = 1 << a | 1 << b;
+                let fits = spots[a] & spots[b];
+                let exact = fits & two;
+                let open = loop_cells(pair, fits, exact, three, &spots, size);
+                if open == exact {
+                    // Without an extra digit there is nothing to remove.
+                    return None;
+                }
+                cells_in(open).find_map(|first| {
+                    let path = Path::EMPTY.with(first, self.cands[first] & !pair)?;
+                    self.walk_loop(path, open & Cells::MAX << first << 1, pair, size)
+                })
+            })
+        })
+    }
+
+    /// Carry `path` on to a loop of `size` cells through `open`, every
+    /// way, until a loop gives a step. Each row and column holding loop
+    /// cells holds two, so pairing the cells by row and by column rings
+    /// them, row and column steps in turn: one ring of all of them, or, of
+    /// eight, two rectangles, which make a loop only in the same four
+    /// boxes, joined by steps inside a box. Either way the loop can go a
+    /// step along a row, then one along a column or box, and so on.
+    fn walk_loop(&self, path: Path, open: Cells, pair: u16, size: usize) -> Option<Step> {
+        let (first, last) = (path.cells[0], path.cells[path.n - 1]);
+        let col_or_box = |c| HOUSE_CELLS[N + col_of(c)] | HOUSE_CELLS[2 * N + box_of_cell(c)];
+        let mut next = open & !path.set;
+        next &= if path.n % 2 == 1 {
+            HOUSE_CELLS[row_of(last)]
+        } else {
+            col_or_box(last)
+        };
+        if path.n + 1 == size {
+            // The last cell steps back to the first.
+            next &= col_or_box(first);
+        }
+        cells_in(next).find_map(|c| {
+            let path = path
+                .with(c, self.cands[c] & !pair)
+                .filter(|p| p.can_close(size - p.n))?;
+            if path.n == size {
+                self.unique_loop_step(&path.cells[..size], pair)
+            } else {
+                self.walk_loop(path, open, pair, size)
+            }
+        })
+    }
+
+    /// The step a loop gives, `cells` in loop order, all fitting `pair`:
+    /// type 1 if one of them fits more, type 2 if several fit the same
+    /// one digit more.
+    fn unique_loop_step(&self, cells: &[usize], pair: u16) -> Option<Step> {
+        let odd: Vec<usize> = cells
+            .iter()
+            .copied()
+            .filter(|&c| self.cands[c] != pair)
+            .collect();
+        let extras = odd.iter().fold(0, |m, &c| m | self.cands[c]) & !pair;
+        match odd[..] {
+            [] => None,
+            [cell] => self.unique_loop_type_1(cells, pair, cell),
+            _ if extras.count_ones() == 1 => {
+                self.unique_loop_type_2(cells, pair, &odd, extras.trailing_zeros() as usize)
+            }
+            _ => None,
+        }
+    }
+
+    /// Every loop cell but `odd` fits only the pair. It can't be either
+    /// digit, or all of them would hold only the pair.
+    fn unique_loop_type_1(&self, cells: &[usize], pair: u16, odd: usize) -> Option<Step> {
+        let removals = vec![(odd, pair)];
+        let why = self.why(|| {
+            format!(
+                "In the loop {}, every cell but {} fits only {}. If {} were {} too, swapping {} \
+             round the loop would give a second solution, but the puzzle has just one \
+             (Unique Loop). So {}.",
+                cell_list(cells),
+                rc(odd),
+                digit_list(pair),
+                rc(odd),
+                digit_choice(pair),
+                digit_list(pair),
+                cant_be(&removals),
+            )
+        });
+        let pattern = self.pattern(|| {
+            let rest = cells.iter().copied().filter(|&c| c != odd);
+            self.loop_pattern(cells, rest, pair, &[odd], !pair)
+        });
+        self.eliminating(Technique::UniqueLoop, removals, pattern, why)
+    }
+
+    /// The loop cells fitting more than the pair, `odd`, all fit one more
+    /// digit, `z`. One of them is z, or all would hold only the pair: no
+    /// cell that sees all of them can be.
+    fn unique_loop_type_2(
+        &self,
+        cells: &[usize],
+        pair: u16,
+        odd: &[usize],
+        z: usize,
+    ) -> Option<Step> {
+        let removals = self.seeing_all(odd, z);
+        if removals.is_empty() {
+            return None;
+        }
+        let why = self.why(|| {
+            format!(
+                "In the loop {}, every cell fits only {}, besides {z} in {}. If {} were {z}, \
+             swapping {} round the loop would give a second solution, but the puzzle has just \
+             one (Unique Loop). So one of them is {z}, and {}.",
+                cell_list(cells),
+                digit_list(pair),
+                cell_list(odd),
+                neither(odd),
+                digit_list(pair),
+                cant_be(&removals),
+            )
+        });
+        let pattern =
+            self.pattern(|| self.loop_pattern(cells, cells.iter().copied(), pair, odd, 1 << z));
+        self.eliminating(Technique::UniqueLoop, removals, pattern, why)
+    }
+
+    /// A loop's pattern: the pair in the `supporting` cells, and the `key`
+    /// digits in the `odd` ones.
+    fn loop_pattern(
+        &self,
+        cells: &[usize],
+        supporting: impl IntoIterator<Item = usize>,
+        pair: u16,
+        odd: &[usize],
+        key: u16,
+    ) -> Pattern {
+        let mut marks = self.marks(supporting, pair, Role::Other);
+        marks.extend(self.marks(odd.iter().copied(), key, Role::Key));
+        Pattern {
+            cells: cells.to_vec(),
+            marks,
+            ..Pattern::default()
+        }
+    }
+}
+
+/// "neither" for two cells, "none" for more.
+fn neither(cells: &[usize]) -> &'static str {
+    if cells.len() == 2 { "neither" } else { "none" }
+}
+
+/// Of `fits`, the cells fitting `pair`, those a type 1 or type 2 loop of
+/// `size` cells can take: the cells fitting only the pair, `exact`; every
+/// other one too, if there are exact ones for all but one loop cell (type
+/// 1); and for each digit `z` besides the pair, the cells of `three` that
+/// fit it, if there are two or more and, with `exact`, enough (type 2).
+fn loop_cells(
+    pair: u16,
+    fits: Cells,
+    exact: Cells,
+    three: Cells,
+    spots: &[Cells; 10],
+    size: usize,
+) -> Cells {
+    let count = |set: Cells| set.count_ones() as usize;
+    if count(exact) + 1 >= size {
+        return fits;
+    }
+    bits(ALL_DIGITS & !pair)
+        .map(|z| fits & three & spots[z])
+        .filter(|&with_z| count(with_z) >= 2 && count(exact | with_z) >= size)
+        .fold(exact, |open, with_z| open | with_z)
+}
+
+/// A path of cells, walked in search of a Unique Loop.
+#[derive(Clone, Copy)]
+struct Path {
+    cells: [usize; 8],
+    n: usize,
+    /// `cells[..n]` as a set.
+    set: Cells,
+    /// The rows, columns and boxes holding one of the cells, and those
+    /// holding two: bit `h` for `HOUSES[h]`.
+    once: u32,
+    twice: u32,
+    /// How many of the cells fit more than the loop's two digits, and the
+    /// digits they fit besides.
+    odd: usize,
+    extras: u16,
+}
+
+impl Path {
+    const EMPTY: Path = Path {
+        cells: [0; 8],
+        n: 0,
+        set: 0,
+        once: 0,
+        twice: 0,
+        odd: 0,
+        extras: 0,
+    };
+
+    /// The path with `cell` added, `extra` being the digits it fits besides
+    /// the loop's two: if no row, column or box would hold more than two of
+    /// the cells, and those fitting more than the two digits would be one
+    /// cell, or several that fit the same one digit more.
+    fn with(mut self, cell: usize, extra: u16) -> Option<Path> {
+        let houses = 1 << row_of(cell) | 1 << (N + col_of(cell)) | 1 << (2 * N + box_of_cell(cell));
+        if self.twice & houses != 0 {
+            return None;
+        }
+        self.twice |= self.once & houses;
+        self.once ^= houses;
+        if extra != 0 {
+            self.odd += 1;
+            self.extras |= extra;
+            if self.odd > 1 && self.extras.count_ones() > 1 {
+                return None;
+            }
+        }
+        self.cells[self.n] = cell;
+        self.n += 1;
+        self.set |= 1 << cell;
+        Some(self)
+    }
+
+    /// Whether `left` more cells could give each row, column and box
+    /// holding one of the cells its second: each cell gives at most one
+    /// row, one column and one box theirs.
+    fn can_close(&self, left: usize) -> bool {
+        (0..3).all(|kind| (self.once >> (kind * N) & ((1 << N) - 1)).count_ones() as usize <= left)
     }
 }
 
@@ -683,7 +936,7 @@ fn line_names([a, b]: [usize; 2]) -> String {
 #[cfg(test)]
 mod tests {
     use crate::logic::testing::{removals, staged};
-    use crate::logic::{Effect, Grid, Mark, Role, Step, Technique};
+    use crate::logic::{Effect, Grid, Mark, Role, Step, Technique, sees};
     use crate::sudoku::{CELLS, N, idx, test_board};
 
     fn marks(cells: &[usize], digits: &[u8], role: Role) -> Vec<Mark> {
@@ -1243,5 +1496,163 @@ mod tests {
             cells.remove(filled);
             assert!(staged(&cells).extended_rectangle().is_none(), "{filled}");
         }
+    }
+
+    /// Six cells in loop order: rows 1, 2 and 5, columns 1, 2 and 5 and
+    /// boxes 1, 2 and 4 hold two each.
+    const SIX: [usize; 6] = [
+        idx(0, 0),
+        idx(0, 4),
+        idx(1, 4),
+        idx(1, 1),
+        idx(4, 1),
+        idx(4, 0),
+    ];
+
+    /// Eight cells in loop order: rows 1, 2, 4 and 5, columns 1, 2, 5 and 8
+    /// and boxes 1, 2, 4 and 6 hold two each.
+    const EIGHT: [usize; 8] = [
+        idx(0, 0),
+        idx(0, 4),
+        idx(1, 4),
+        idx(1, 1),
+        idx(3, 1),
+        idx(3, 7),
+        idx(4, 7),
+        idx(4, 0),
+    ];
+
+    /// `cells` fitting only 1 and 2, then the cells of `more` as given.
+    fn loop_board(cells: &[usize], more: &[(usize, &'static [u8])]) -> Grid {
+        let mut staging: Vec<(usize, &[u8])> = cells.iter().map(|&c| (c, &[1, 2][..])).collect();
+        staging.extend_from_slice(more);
+        staged(&staging)
+    }
+
+    #[test]
+    fn unique_loop_type_1_on_six_cells() {
+        let step = loop_board(&SIX, &[(idx(4, 0), &[1, 2, 7])]).unique_loop();
+        let s = step.as_ref().unwrap();
+        assert_eq!(s.technique, Technique::UniqueLoop);
+        assert_eq!(s.pattern.cells, SIX, "in loop order");
+        let mut want = marks(&SIX[..5], &[1, 2], Role::Other);
+        want.extend(marks(&[idx(4, 0)], &[7], Role::Key));
+        assert_eq!(s.pattern.marks, want);
+        assert_eq!(keys(s), [(idx(4, 0), 7)]);
+        assert!(s.why.contains("(Unique Loop)"), "{}", s.why);
+        assert_eq!(
+            s.why,
+            "In the loop r1c1, r1c5, r2c5, r2c2, r5c2 and r5c1, every cell but r5c1 fits only \
+             1 and 2. If r5c1 were 1 or 2 too, swapping 1 and 2 round the loop would give a \
+             second solution, but the puzzle has just one (Unique Loop). So r5c1 can't be 1 \
+             or 2."
+        );
+        assert_eq!(removals(step), [(idx(4, 0), 1 << 1 | 1 << 2)]);
+    }
+
+    #[test]
+    fn unique_loop_type_1_on_eight_cells() {
+        let step = loop_board(&EIGHT, &[(idx(3, 7), &[1, 2, 6])]).unique_loop();
+        let s = step.as_ref().unwrap();
+        assert_eq!(s.pattern.cells, EIGHT, "in loop order");
+        assert_eq!(keys(s), [(idx(3, 7), 6)]);
+        assert_eq!(removals(step), [(idx(3, 7), 1 << 1 | 1 << 2)]);
+    }
+
+    #[test]
+    fn unique_loop_type_2() {
+        // 7 fits r1c1 and r1c5, so one of them is 7. r1c9 sees both; r3c1
+        // sees only r1c1.
+        let step = loop_board(
+            &SIX,
+            &[
+                (idx(0, 0), &[1, 2, 7]),
+                (idx(0, 4), &[1, 2, 7]),
+                (idx(0, 8), &[7, 8]),
+                (idx(2, 0), &[7, 9]),
+            ],
+        )
+        .unique_loop();
+        let s = step.as_ref().unwrap();
+        assert_eq!(s.technique, Technique::UniqueLoop);
+        let mut want = marks(&SIX, &[1, 2], Role::Other);
+        want.extend(marks(&[idx(0, 0), idx(0, 4)], &[7], Role::Key));
+        assert_eq!(s.pattern.marks, want);
+        assert_eq!(
+            s.why,
+            "In the loop r1c1, r1c5, r2c5, r2c2, r5c2 and r5c1, every cell fits only 1 and 2, \
+             besides 7 in r1c1 and r1c5. If neither were 7, swapping 1 and 2 round the loop \
+             would give a second solution, but the puzzle has just one (Unique Loop). So one \
+             of them is 7, and r1c9 can't be 7."
+        );
+        assert_eq!(removals(step), [(idx(0, 8), 1 << 7)]);
+    }
+
+    #[test]
+    fn four_cells_are_a_rectangle_not_a_loop() {
+        let grid = staged(&[
+            (idx(0, 0), &[1, 2]),
+            (idx(0, 3), &[1, 2]),
+            (idx(1, 0), &[1, 2]),
+            (idx(1, 3), &[1, 2, 5]),
+        ]);
+        assert!(grid.unique_rectangle(Technique::UniqueRectangle1).is_some());
+        assert!(grid.unique_loop().is_none());
+    }
+
+    #[test]
+    fn a_loop_needs_two_per_row_column_and_box() {
+        // The six close a loop, r1c1, r1c5, r2c5, r2c4, r5c4, r5c1, and
+        // rows and columns pair up, but box 2 holds three and boxes 1, 4
+        // and 5 one each.
+        let cells = [idx(0, 0), idx(0, 4), idx(1, 4), idx(4, 3), idx(4, 0)];
+        let grid = loop_board(&cells, &[(idx(1, 3), &[1, 2, 7])]);
+        assert!(grid.unique_loop().is_none());
+    }
+
+    #[test]
+    fn a_loop_may_step_within_a_box() {
+        // Two rectangles, rows 1 and 4 by columns 1 and 4, and rows 2 and
+        // 5 by columns 2 and 5, in the same four boxes: no loop goes by
+        // rows and columns alone, but one does with a step inside a box.
+        let first = [idx(0, 0), idx(0, 3), idx(3, 0), idx(3, 3)];
+        let second = [idx(1, 1), idx(1, 4), idx(4, 1), idx(4, 4)];
+        let eight = [first, second].concat();
+        let step = loop_board(&eight, &[(idx(4, 4), &[1, 2, 9])]).unique_loop();
+        let cells = &step.as_ref().unwrap().pattern.cells;
+        assert_eq!(cells.len(), 8);
+        assert!(cells.iter().all(|c| eight.contains(c)), "{cells:?}");
+        for (k, &c) in cells.iter().enumerate() {
+            assert!(sees(c, cells[(k + 1) % 8]), "a closed loop: {cells:?}");
+        }
+        assert_eq!(removals(step), [(idx(4, 4), 1 << 1 | 1 << 2)]);
+    }
+
+    #[test]
+    fn a_loop_must_close() {
+        // Two rectangles in boxes of their own: every row, column and box
+        // holds two of the eight, but no step joins one to the other.
+        let cells = [
+            idx(0, 0),
+            idx(0, 3),
+            idx(1, 0),
+            idx(1, 3),
+            idx(3, 6),
+            idx(3, 7),
+            idx(6, 6),
+        ];
+        let grid = loop_board(&cells, &[(idx(6, 7), &[1, 2, 5])]);
+        assert!(grid.unique_loop().is_none());
+    }
+
+    #[test]
+    fn six_cell_loops_come_before_eight_cell_ones() {
+        // The eight-cell loop on 1 and 2, and a six-cell one on 3 and 4 in
+        // rows 4, 7 and 8: the six cells win, though 1 and 2 come first.
+        let six = [(6, 6), (6, 3), (7, 3), (7, 8), (3, 8)].map(|(r, c)| (idx(r, c), &[3, 4][..]));
+        let mut more = six.to_vec();
+        more.extend([(idx(3, 7), &[1, 2, 6][..]), (idx(3, 6), &[3, 4, 9][..])]);
+        let step = loop_board(&EIGHT, &more).unique_loop();
+        assert_eq!(removals(step), [(idx(3, 6), 1 << 3 | 1 << 4)]);
     }
 }
