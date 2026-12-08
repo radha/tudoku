@@ -1,0 +1,11 @@
+simulated practice search, 8 threads, median of 5 (and the slowest)
+(tudoku) hidden quad                1.82s      3.59s
+(tudoku) Remote Pair                291ms      818ms
+(tudoku) Jellyfish                  1.26s      3.67s
+(tudoku) BUG+1                       18ms       84ms
+(tudoku) Death Blossom              597ms      1.81s
+Extended UR (2x3)                    85ms      737ms
+Unique Loop                         148ms      923ms
+BUG+n (n>=2)                        137ms      142ms
+Franken fish                        443ms      1.38s
+Franken fish (finned too)           285ms      383ms

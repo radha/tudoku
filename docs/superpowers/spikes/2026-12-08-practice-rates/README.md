@@ -22,6 +22,37 @@ Results from 2026-12-08 (8 threads, about 30 s each) are in `results/`:
 Easy strategies are counted over 50,000 Easy-dug puzzles, the rest over
 200,000 dug to minimal.
 
+## Candidates for the next round (`src/bin/candidates.rs`)
+
+The owner's shortlist for the next strategies (UR type 6, extended unique
+rectangle 2x3, unique loop, BUG+2 and up, Franken fish), bolted onto
+tudoku's 43 from outside with the 2026-11-26 coverage spike's harness, each
+alone at its proposed place: UR type 6 in Hard before Swordfish, BUG+n
+before Jellyfish (after BUG+1), the rest at the end of Master. Definitions
+are in the file's header.
+
+    cargo run --release --bin candidates -- rates 200000   # results/candidates-200k.txt
+    cargo run --release --bin candidates -- times          # results/candidates-times.txt
+    cargo run --release --bin candidates -- presence 5000  # sanity check
+
+- `candidates-200k.txt`: per candidate, wrong removals (none), puzzles that
+  use it at its level and at any level, stalled puzzles unlocked, level
+  changes, puzzles by variant, and how often one later tudoku step makes the
+  same removals (a lower bound: only each later strategy's first step is
+  checked).
+- `candidates-bugn-200k.txt`: BUG+n right after BUG+1 and at the end of
+  Master, with how many games each existing strategy is used in at its
+  own level before and after (the builder check's question).
+- `candidates-times.txt`: a practice search simulated with this harness
+  (slower than tudoku's grader, which stops at the level's ceiling), with
+  five tudoku strategies for calibration against `practice-times.txt`.
+- `presence`: every detector finds its pattern along tudoku's own solves
+  (UR type 6 in 13% of 5,000 puzzles) with no wrong removals; UR type 6 is
+  just never the first step. Locked in both rows is an X-Wing: X-Wing fires
+  first if it removes anything, and if it doesn't, the digit is locked in
+  both columns too, which is a Hidden Rectangle (HoDoKu notes each type 6
+  comes with two).
+
 After the build, `cargo run --release --bin practice_times` times the real
 `deal::Search` for every strategy (median and slowest of five) on the
 owner's Mac, 8 cores, with other apps busy (load average 4-8):
