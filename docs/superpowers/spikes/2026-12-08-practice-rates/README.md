@@ -59,3 +59,17 @@ owner's Mac, 8 cores, with other apps busy (load average 4-8):
 `results/practice-times.txt`. Everything but Sue de Coq comes back in a
 median of 1.2 s or less (Hidden Quad 1.19 s, Death Blossom 0.93 s, Remote
 Pair 0.66 s); Sue de Coq takes a median of 13 s, slowest 23 s.
+
+`built.rs` snapshots today's solver so the next three strategies (BUG+n,
+Extended Rectangle, Unique Loop) can be checked against it. `snapshot N PATH`
+solves puzzles `0..N` (same seeds, tudoku's own `next_step` loop, 8 threads)
+and writes each one's level (0-4, 5 if it stalls), the techniques used (keyed
+by name, so new variants renumbering the enum change nothing) and a hash of
+the first k steps for every k. `check N PATH` grades again and reports wrong
+removals by the new strategies, puzzles whose steps before their first new
+step changed, changes in level, used techniques or step hash for puzzles that
+use none, and the Zen-to-Master moves and Master strategy counts before and
+after. `deal-times` times 300 seeded `deal::deal` calls per level and prints
+median and p95. `target/before-200k.bin` was taken on the commit before the
+three strategies were added (Task 2 of the plan); `results/deal-times-before.txt`
+is the matching timing.
