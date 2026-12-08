@@ -25,13 +25,13 @@ are blank. A built-in human-style solver works each puzzle with the
 techniques people use, easiest first, and a level is defined by the
 hardest one the puzzle needs:
 
-| Level  | Strategies it can need                                                                                           | Clues  |
-| ------ | ---------------------------------------------------------------------------------------------------------------- | ------ |
-| Easy   | full house, naked & hidden singles                                                                               | ~31    |
-| Medium | pointing, claiming, naked & hidden pairs and triples                                                             | ~22-27 |
-| Hard   | quads, X-Wing, Skyscraper, 2-String Kite, Crane, Empty Rectangle, XY-Wing, Unique and Hidden Rectangles          | ~22-27 |
+| Level  | Strategies it can need                                                                                                           | Clues  |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Easy   | full house, naked & hidden singles                                                                                               | ~31    |
+| Medium | pointing, claiming, naked & hidden pairs and triples                                                                             | ~22-27 |
+| Hard   | quads, X-Wing, Skyscraper, 2-String Kite, Crane, Empty Rectangle, XY-Wing, Unique and Hidden Rectangles                          | ~22-27 |
 | Master | Swordfish, Jellyfish, finned fish, XYZ/W/WXYZ-Wing, Remote Pair, Simple Colouring, BUG+1, BUG+n, Extended Rectangle, Unique Loop | ~22-27 |
-| Zen    | X-Chain, Grouped X-Chain, 3D Medusa, XY-Chain, AIC, ALS-XZ, ALS-XY-Wing, Sue de Coq, Death Blossom, AIC with ALS | ~22-27 |
+| Zen    | X-Chain, Grouped X-Chain, 3D Medusa, XY-Chain, AIC, ALS-XZ, ALS-XY-Wing, Sue de Coq, Death Blossom, AIC with ALS                 | ~22-27 |
 
 Every puzzle has exactly one solution (cells are removed from a random
 complete grid only while a solver confirms uniqueness) and can be finished

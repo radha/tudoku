@@ -477,7 +477,7 @@ impl Grid {
                 .map(|&c| format!("{} with {}", rc(c), digit_list(self.cands[c])));
             let named = each.iter().map(|&(e, x)| format!("{x} in {}", rc(e)));
             format!(
-                "Every empty cell fits two digits, except {}. One of the extras, {}, must be \
+                "Every empty cell fits two digits, except {}. One of the extra digits, {}, must be \
              true, or the rest would be a BUG, with no solution or several (BUG+n). So {}.",
                 clauses(cells),
                 listing(named, "and"),
@@ -681,7 +681,11 @@ impl Grid {
             col_or_box(last)
         };
         if path.n + 1 == size {
-            // The last cell steps back to the first.
+            // The last cell steps back to the first. This only prunes: the
+            // loop's last cell has its row, column and box all holding two
+            // (`can_close(0)` below), and no walk of six or eight cells ends
+            // so without its last cell seeing the first, as checked over
+            // every such walk, so no step is cut by it.
             next &= col_or_box(first);
         }
         cells_in(next).find_map(|c| {
@@ -1304,7 +1308,7 @@ mod tests {
         assert_eq!(
             s.why,
             "Every empty cell fits two digits, except r1c1 with 5, 6 and 9, and r1c5 with \
-             7, 8 and 9. One of the extras, 9 in r1c1 and 9 in r1c5, must be true, or the \
+             7, 8 and 9. One of the extra digits, 9 in r1c1 and 9 in r1c5, must be true, or the \
              rest would be a BUG, with no solution or several (BUG+n). So r1c6 and r1c7 \
              can't be 9."
         );
@@ -1457,6 +1461,23 @@ mod tests {
              So one of them is 5, and r2c9 can't be 5."
         );
         assert_eq!(removals(step), [(idx(1, 8), 1 << 5)]);
+    }
+
+    #[test]
+    fn an_extended_rectangle_needs_four_digits_for_type_2() {
+        // The type 2 board with r1c1 widened by a 4: the six cells fit five
+        // digits, and the other five fit four, so neither type applies.
+        let grid = staged(&[
+            (idx(0, 0), &[1, 2, 4]),
+            (idx(0, 3), &[2, 3]),
+            (idx(0, 6), &[1, 3]),
+            (idx(1, 0), &[2, 3, 5]),
+            (idx(1, 3), &[1, 3, 5]),
+            (idx(1, 6), &[1, 2]),
+            (idx(1, 8), &[5, 8]),
+            (idx(2, 0), &[5, 9]),
+        ]);
+        assert!(grid.extended_rectangle().is_none());
     }
 
     #[test]
