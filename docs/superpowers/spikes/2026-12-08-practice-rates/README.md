@@ -73,3 +73,12 @@ after. `deal-times` times 300 seeded `deal::deal` calls per level and prints
 median and p95. `target/before-200k.bin` was taken on the commit before the
 three strategies were added (Task 2 of the plan); `results/deal-times-before.txt`
 is the matching timing.
+
+With the three strategies built (46 in all), the same three measurements
+were repeated on 2026-12-09. `results/built-200k.txt` is `check 200000`
+against the snapshot: no wrong removals, no earlier step changed, and no
+level, `used` or step hash changed for the 198,782 puzzles that use none of
+the three; a puzzle that uses two of them counts under both.
+`results/deal-times-after.txt` is `deal-times` on the built solver, to set
+beside `deal-times-before.txt`. `results/practice-times-46.txt` is
+`practice_times` on the built solver, to set beside `practice-times.txt`.
