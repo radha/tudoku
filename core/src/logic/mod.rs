@@ -594,6 +594,17 @@ pub struct Grade {
     pub hardest: Technique,
     /// Total deductions, a rough measure of length.
     pub steps: u32,
+    /// Every technique the solve applied: bit `1 << (t as u64)` for `t`.
+    pub used: u64,
+}
+
+const _: () = assert!(Technique::ALL.len() <= 64, "Grade::used holds one bit each");
+
+impl Grade {
+    /// Whether the solve applied `t` at least once.
+    pub fn uses(&self, t: Technique) -> bool {
+        self.used & 1 << (t as u64) != 0
+    }
 }
 
 /// Solve with logic alone, using no technique harder than `ceiling`.
@@ -615,11 +626,13 @@ fn grade_using(puzzle: &Board, techniques: &[Technique]) -> Option<Grade> {
     let mut grade = Grade {
         hardest: Technique::FullHouse,
         steps: 0,
+        used: 0,
     };
     while !grid.is_solved() {
         let step = grid.easiest(techniques)?;
         grade.hardest = grade.hardest.max(step.technique);
         grade.steps += 1;
+        grade.used |= 1 << (step.technique as u64);
         grid.apply(&step);
     }
     Some(grade)
@@ -684,6 +697,31 @@ mod tests {
     use super::testing::{dealt_states, staged};
     use super::*;
     use crate::sudoku::{self, ALL_DIGITS, idx, parse_board, test_board};
+
+    #[test]
+    fn a_grade_records_every_strategy_its_solve_used() {
+        use rand::SeedableRng;
+        use rand::rngs::StdRng;
+        let mut rng = StdRng::seed_from_u64(77);
+        for _ in 0..20 {
+            let solution = sudoku::full_solution(&mut rng);
+            let puzzle = sudoku::dig(&solution, CELLS, &mut rng);
+            let Some(grade) = grade(&puzzle) else {
+                continue;
+            };
+            // Walk the same solve by hand.
+            let mut grid = Grid::new(&puzzle);
+            let mut used = 0u64;
+            while !grid.is_solved() {
+                let step = grid.easiest(Technique::ALL).unwrap();
+                used |= 1 << (step.technique as u64);
+                grid.apply(&step);
+            }
+            assert_eq!(grade.used, used);
+            assert!(grade.uses(grade.hardest));
+            assert_eq!(63 - used.leading_zeros(), grade.hardest as u32);
+        }
+    }
 
     #[test]
     fn subsets_and_bits() {

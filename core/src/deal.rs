@@ -240,6 +240,30 @@ mod tests {
         }
     }
 
+    /// FNV-1a over `bytes`, from `h`: stable across toolchains, unlike
+    /// `DefaultHasher`.
+    fn fnv(bytes: &[u8], mut h: u64) -> u64 {
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+        }
+        h
+    }
+
+    /// Each level's puzzle for seed 5, as dealt before practice deals.
+    const DEALT: u64 = 0x2c36_525c_4193_1005;
+
+    #[test]
+    fn deal_is_unchanged_for_a_seed() {
+        let mut rng = StdRng::seed_from_u64(5);
+        let digits: String = Difficulty::ALL
+            .iter()
+            .flat_map(|&level| deal(level, &mut rng).puzzle)
+            .map(|v| char::from(b'0' + v))
+            .collect();
+        let h = fnv(digits.as_bytes(), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(h, DEALT, "dealing changed: {h:#x}");
+    }
+
     #[test]
     fn easier_levels_keep_more_clues() {
         let mut rng = StdRng::seed_from_u64(6);
