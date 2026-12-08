@@ -4,8 +4,8 @@
 //! puzzle's one solution can't be using it.
 
 use super::{
-    Grid, Link, LinkKind, Pattern, Role, Step, Technique, bits, box_of_cell, cell_list,
-    digit_choice, digit_list, house_name, listing, rc, sees, subsets,
+    Grid, Link, LinkKind, Pattern, Role, Step, Technique, bits, box_of_cell, cant_be, cell_list,
+    clauses, digit_choice, digit_list, house_name, listing, rc, sees, subsets,
 };
 use crate::sudoku::{CELLS, HOUSES, N, col_of, idx, peers, row_of};
 
@@ -475,23 +475,12 @@ impl Grid {
                 .iter()
                 .map(|&c| format!("{} with {}", rc(c), digit_list(self.cands[c])));
             let named = each.iter().map(|&(e, x)| format!("{x} in {}", rc(e)));
-            // Cells losing the same digits are named together.
-            let mut groups: Vec<(u16, Vec<usize>)> = Vec::new();
-            for &(c, mask) in &removals {
-                match groups.iter_mut().find(|(m, _)| *m == mask) {
-                    Some((_, cells)) => cells.push(c),
-                    None => groups.push((mask, vec![c])),
-                }
-            }
-            let cuts = groups.iter().map(|(mask, cells)| {
-                format!("{} can't be {}", cell_list(cells), digit_choice(*mask))
-            });
             format!(
                 "Every empty cell fits two digits, except {}. One of the extras, {}, must be \
              true, or the rest would be a BUG, with no solution or several (BUG+n). So {}.",
                 clauses(cells),
                 listing(named, "and"),
-                clauses(cuts),
+                cant_be(&removals),
             )
         });
         let pattern = self.pattern(|| Pattern {
@@ -535,15 +524,6 @@ fn leaves_a_bug(mut fits: Fits, wide: &[usize], extras: &[u16]) -> bool {
         }
     }
     fits.iter().flatten().all(|&k| matches!(k, 0 | 2))
-}
-
-/// Items with "and"s of their own, kept apart by commas: "a, b, and c".
-fn clauses(items: impl IntoIterator<Item = String>) -> String {
-    let items: Vec<String> = items.into_iter().collect();
-    match items.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{}, and {last}", rest.join(", ")),
-        _ => items.concat(),
-    }
 }
 
 #[cfg(test)]

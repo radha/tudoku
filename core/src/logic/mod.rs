@@ -283,6 +283,35 @@ fn listing(items: impl IntoIterator<Item = String>, last: &str) -> String {
     }
 }
 
+/// Clauses with lists of their own, as one list kept apart by commas:
+/// "r1c1 with 5, 6 and 9, and r1c5 with 7, 8 and 9".
+fn clauses(items: impl IntoIterator<Item = String>) -> String {
+    let items: Vec<String> = items.into_iter().collect();
+    match items.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{}, and {last}", rest.join(", ")),
+        _ => items.concat(),
+    }
+}
+
+/// What can't be where, for the end of a step's explanation: "r1c8 can't
+/// be 1 or 5, and r3c3 can't be 3 or 5". Each `(cell, mask)` is a cell
+/// and the digits it loses; cells losing the same digits are named
+/// together, in the order `removals` first meets them.
+fn cant_be(removals: &[(usize, u16)]) -> String {
+    let mut groups: Vec<(u16, Vec<usize>)> = Vec::new();
+    for &(c, mask) in removals {
+        match groups.iter_mut().find(|(m, _)| *m == mask) {
+            Some((_, cells)) => cells.push(c),
+            None => groups.push((mask, vec![c])),
+        }
+    }
+    clauses(
+        groups
+            .iter()
+            .map(|(mask, cells)| format!("{} can't be {}", cell_list(cells), digit_choice(*mask))),
+    )
+}
+
 /// Every `k`-element subset of the set bits in `universe`, as bitmasks.
 fn subsets(universe: u16, k: u32) -> impl Iterator<Item = u16> {
     // Step from one subset of `universe` to the next larger one, so only

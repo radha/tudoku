@@ -9,7 +9,7 @@
 //! it, so one of them is left holding all its other digits.
 
 use super::{
-    Cells, Grid, HOUSE_CELLS, Link, LinkKind, Pattern, Role, SEEN, Step, Technique, bits,
+    Cells, Grid, HOUSE_CELLS, Link, LinkKind, Pattern, Role, SEEN, Step, Technique, bits, cant_be,
     cell_list, cells_in, digit_choice, digit_list, house_name, rc,
 };
 use crate::sudoku::{ALL_DIGITS, CELLS, HOUSES, N, col_of, row_of};
@@ -417,22 +417,6 @@ impl Grid {
         if removals.is_empty() {
             return None;
         }
-        // Cells losing the same digits are named together.
-        let mut groups: Vec<(u16, Vec<usize>)> = Vec::new();
-        for &(c, mask) in &removals {
-            match groups.iter_mut().find(|(m, _)| *m == mask) {
-                Some((_, cells)) => cells.push(c),
-                None => groups.push((mask, vec![c])),
-            }
-        }
-        let cuts: Vec<String> = groups
-            .iter()
-            .map(|(mask, cells)| format!("{} can't be {}", cell_list(cells), digit_choice(*mask)))
-            .collect();
-        let cuts = match cuts.split_last() {
-            Some((last, rest)) if !rest.is_empty() => format!("{}, and {last}", rest.join(", ")),
-            _ => cuts.concat(),
-        };
         let count = ["four", "five"][core.len() - 2];
         let rest_part = if rest == 0 {
             String::new()
@@ -443,7 +427,7 @@ impl Grid {
             format!(
                 "{} fit only {}. With {} ({}) and {} ({}), these {count} cells hold the {count} \
              digits once each: {} in their {} cells, {}{} in their {} cells{rest_part}. So \
-             {cuts}.",
+             {}.",
                 cell_list(core),
                 digit_list(digits),
                 rc(l),
@@ -455,6 +439,7 @@ impl Grid {
                 if rest == 0 { "and " } else { "" },
                 digit_list(db),
                 house_name(bh),
+                cant_be(&removals),
             )
         });
         let mut marks = self.marks(core.iter().copied(), digits, Role::Key);
