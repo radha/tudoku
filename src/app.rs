@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
 
-use crate::deal::Difficulty;
+use crate::deal::{Deal, Difficulty, level_of};
 use crate::game::Game;
 use crate::library::{self, Library};
 use crate::logic::Technique;
@@ -48,6 +48,8 @@ pub enum Overlay {
     Confirm(Ask),
     /// Solves, best and average times and streaks, per level.
     Stats,
+    /// Looking for a puzzle to practise this technique; Esc stops.
+    Searching(Technique),
 }
 
 /// Something that loses work, asked about first.
@@ -57,6 +59,8 @@ pub enum Ask {
     NewGame(Difficulty),
     /// Clear the board back to its givens.
     Restart,
+    /// Deal a puzzle that uses this technique in place of the game so far.
+    Practise(Technique),
 }
 
 /// Something done to the board itself.
@@ -116,6 +120,10 @@ pub enum Action {
     LibraryBack,
     /// Scroll the steps of the lesson beside a worked example.
     ScrollLesson(Scroll),
+    /// Deal a game that uses the technique on the library's screen: the
+    /// map's highlight or the open lesson (after asking, if a game would
+    /// be lost).
+    Practise,
 }
 
 /// How far to scroll a lesson's steps.
@@ -206,6 +214,9 @@ pub struct App {
     /// A puzzle at this level has been asked for; the event loop deals it
     /// before drawing the next frame.
     pub dealing: Option<Difficulty>,
+    /// A puzzle to practise this technique has been asked for; the event
+    /// loop searches while this is `Some`, and Esc sets it back to `None`.
+    pub practising: Option<Technique>,
     /// A saved game, offered as "Continue" on the title screen.
     pub resume: Option<Game>,
     pub stats: Stats,
@@ -240,6 +251,7 @@ fn library_key(library: Library, code: KeyCode) -> Option<Action> {
     let action = match (library, code) {
         (_, Esc) => Action::LibraryBack,
         (_, Char('?') | F(1)) => Action::OpenHelp,
+        (_, Char('d')) => Action::Practise,
         (Map { .. }, Up | Char('k')) => Action::LibraryMove(-1, 0),
         (Map { .. }, Down | Char('j')) => Action::LibraryMove(1, 0),
         (Map { .. }, Left | Char('h')) => Action::LibraryMove(0, -1),
@@ -276,6 +288,7 @@ impl App {
             menu_cursor: 0,
             last_level,
             dealing: None,
+            practising: None,
             resume,
             stats: store.load_stats().ok().flatten().unwrap_or_default(),
             new_best: false,
@@ -379,6 +392,10 @@ impl App {
             },
             Some(Overlay::Stats) => match code {
                 Esc | Enter | Char(' ' | '7') => Action::Close,
+                _ => return None,
+            },
+            Some(Overlay::Searching(_)) => match code {
+                Esc => Action::Close,
                 _ => return None,
             },
         };
@@ -493,6 +510,7 @@ impl App {
             | Action::LibraryTurn(_)
             | Action::LibraryBack => self.browse(action),
             Action::ScrollLesson(scroll) => self.scroll_lesson(scroll),
+            Action::Practise => self.practise(),
         }
         self.sync_example();
         self.follow_lesson(lesson_before);
@@ -582,6 +600,9 @@ impl App {
                         self.request_new_game(level);
                     }
                     Ask::Restart => self.restart(),
+                    // The game it replaces is given up only once a
+                    // puzzle is found: Esc before then keeps it whole.
+                    Ask::Practise(t) => self.request_practice(t),
                 }
             }
             None if self.game.is_none() => match self.menu_rows()[self.menu_cursor] {
@@ -770,6 +791,9 @@ impl App {
 
     fn close_top(&mut self) {
         let closed = self.overlays.pop();
+        if let Some(Overlay::Searching(_)) = closed {
+            self.practising = None;
+        }
         let Some(g) = &mut self.game else { return };
         match closed {
             Some(Overlay::Paused) => g.set_paused(false),
@@ -982,6 +1006,42 @@ impl App {
         }
     }
 
+    /// `d` in the library: deal a game that uses the technique on screen,
+    /// first asking if that throws away a game in progress.
+    fn practise(&mut self) {
+        if !self.overlays.is_empty() || self.game.is_some() {
+            return;
+        }
+        let (Some(Library::Map { at }) | Some(Library::Lesson { at, .. })) = self.library else {
+            return;
+        };
+        if self.at_stake().is_some() {
+            self.overlays.push(Overlay::Confirm(Ask::Practise(at)));
+        } else {
+            self.request_practice(at);
+        }
+    }
+
+    /// Ask the event loop to search for a puzzle that uses `t`, with the
+    /// note that says so on screen.
+    fn request_practice(&mut self, t: Technique) {
+        self.practising = Some(t);
+        self.overlays.push(Overlay::Searching(t));
+    }
+
+    /// The practice search found `deal`: play it as an ordinary game at
+    /// its level, unless the search was stopped meanwhile.
+    #[allow(dead_code)] // The event loop calls it from the next commit on.
+    pub fn practice_found(&mut self, deal: Deal) {
+        if self.practising.is_none() {
+            return;
+        }
+        self.give_up();
+        let level = level_of(deal.grade.hardest);
+        self.last_level = level;
+        self.start_game(Game::new(level, deal.puzzle, deal.solution));
+    }
+
     fn request_new_game(&mut self, level: Difficulty) {
         self.tutor = None;
         self.last_level = level;
@@ -996,6 +1056,7 @@ impl App {
         self.library = None;
         self.resume = None;
         self.dealing = None;
+        self.practising = None;
         self.new_best = false;
         self.overlays.clear();
         self.sync_example();
@@ -2008,6 +2069,151 @@ mod tests {
         key(&mut app, KeyCode::Down);
         let at = Technique::AicWithAls;
         assert_eq!(app.library, Some(Library::Lesson { at, stage: 1 }));
+    }
+
+    /// A puzzle that suits practising `t`, as a search would hand over.
+    fn practice_deal(t: Technique) -> crate::deal::Deal {
+        use rand::SeedableRng;
+        let far = Instant::now() + Duration::from_secs(3600);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(3);
+        crate::deal::practice(t, &mut rng, far, &stop).unwrap()
+    }
+
+    /// The title screen with technique `t`'s lesson open.
+    fn reading(t: Technique) -> App {
+        let mut app = title();
+        app.apply(Action::OpenLibrary);
+        app.apply(Action::LibraryOpen(t));
+        app
+    }
+
+    /// The title screen with a saved Hard game that has a digit in, and
+    /// the X-Wing lesson open.
+    fn reading_with_a_saved_game() -> App {
+        let mut app = app_with_game(Difficulty::Hard);
+        key(&mut app, KeyCode::Char('9'));
+        key(&mut app, KeyCode::Char('m'));
+        assert!(app.game.is_none() && app.at_stake().is_some());
+        app.apply(Action::OpenLibrary);
+        app.apply(Action::LibraryOpen(Technique::XWing));
+        app
+    }
+
+    #[test]
+    fn d_in_the_library_asks_for_a_practice_deal() {
+        let at = Technique::XWing;
+        let mut app = reading(at);
+        key(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.practising, Some(at));
+        assert_eq!(app.top(), Some(Overlay::Searching(at)));
+
+        let mut app = title();
+        app.apply(Action::OpenLibrary);
+        app.library = Some(Library::Map { at });
+        key(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.practising, Some(at));
+        assert_eq!(app.top(), Some(Overlay::Searching(at)));
+    }
+
+    #[test]
+    fn esc_stops_the_search_and_keeps_your_place() {
+        let at = Technique::XWing;
+        let mut app = reading(at);
+        key(&mut app, KeyCode::Char('d'));
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.practising, None);
+        assert_eq!(app.overlays, []);
+        assert_eq!(app.library, Some(Library::Lesson { at, stage: 0 }));
+    }
+
+    #[test]
+    fn practice_asks_before_replacing_a_saved_game() {
+        let at = Technique::XWing;
+        let mut app = reading_with_a_saved_game();
+        key(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.top(), Some(Overlay::Confirm(Ask::Practise(at))));
+        assert_eq!(app.practising, None);
+        key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.practising, Some(at));
+        assert_eq!(app.top(), Some(Overlay::Searching(at)));
+
+        let mut app = reading_with_a_saved_game();
+        key(&mut app, KeyCode::Char('d'));
+        key(&mut app, KeyCode::Char('n'));
+        assert_eq!((app.overlays.len(), app.practising), (0, None));
+    }
+
+    #[test]
+    fn esc_after_agreeing_keeps_the_saved_game_and_its_streak() {
+        let mut app = reading_with_a_saved_game();
+        let _ = app
+            .stats
+            .record(Difficulty::Hard, Duration::from_secs(60), 0);
+        let before = app.stats.clone();
+        key(&mut app, KeyCode::Char('d'));
+        key(&mut app, KeyCode::Char('y'));
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(
+            app.resume.as_ref().map(|g| g.difficulty),
+            Some(Difficulty::Hard)
+        );
+        assert_eq!(app.stats, before, "the streak goes on");
+
+        key(&mut app, KeyCode::Char('d'));
+        key(&mut app, KeyCode::Char('y'));
+        app.practice_found(practice_deal(Technique::XWing));
+        assert_ne!(app.stats, before, "a found puzzle ends the streak");
+    }
+
+    #[test]
+    fn a_found_practice_puzzle_starts_an_ordinary_game() {
+        let at = Technique::WWing;
+        let mut app = reading(at);
+        key(&mut app, KeyCode::Char('d'));
+        let d = practice_deal(at);
+        let level = crate::deal::level_of(d.grade.hardest);
+        app.practice_found(d);
+        assert_eq!(app.game.as_ref().map(|g| g.difficulty), Some(level));
+        assert_eq!(app.last_level, level);
+        assert_eq!(app.library, None);
+        assert_eq!(app.overlays, []);
+        assert_eq!(app.practising, None);
+    }
+
+    #[test]
+    fn a_puzzle_found_after_esc_is_dropped() {
+        let at = Technique::XWing;
+        let mut app = reading(at);
+        key(&mut app, KeyCode::Char('d'));
+        key(&mut app, KeyCode::Esc);
+        app.practice_found(practice_deal(at));
+        assert!(app.game.is_none());
+        assert_eq!(app.library, Some(Library::Lesson { at, stage: 0 }));
+    }
+
+    #[test]
+    fn q_quits_while_searching() {
+        let mut app = reading(Technique::XWing);
+        key(&mut app, KeyCode::Char('d'));
+        assert!(key(&mut app, KeyCode::Char('q')));
+    }
+
+    #[test]
+    fn searching_ignores_other_keys() {
+        let at = Technique::XWing;
+        let mut app = reading(at);
+        key(&mut app, KeyCode::Char('d'));
+        for code in [
+            KeyCode::Down,
+            KeyCode::Right,
+            KeyCode::Char('d'),
+            KeyCode::Char('6'),
+        ] {
+            key(&mut app, code);
+        }
+        assert_eq!(app.overlays, [Overlay::Searching(at)]);
+        assert_eq!(app.library, Some(Library::Lesson { at, stage: 0 }));
     }
 
     /// The keys `N` and then `answer` (y or n) on a game with a digit in.

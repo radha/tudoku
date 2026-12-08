@@ -821,6 +821,7 @@ fn draw_confirm(frame: &mut Frame, area: Rect, app: &App, ask: Ask) -> (Rect, Re
             "Clear all your digits and notes?".to_string(),
             "The clock and mistakes carry on.".to_string(),
         ),
+        Ask::Practise(_) => ("", String::new(), String::new()),
     };
     let (r, inner) = popup(frame, area, 44, 10, title);
     frame.render_widget(
@@ -930,6 +931,7 @@ fn draw_overlay(frame: &mut Frame, area: Rect, app: &App, overlay: Overlay, hits
             push_hit(hits, no, Some(Action::Close));
         }
         Overlay::Stats => draw_stats(frame, area, app),
+        Overlay::Searching(_) => {}
     }
 }
 
