@@ -1,0 +1,46 @@
+dug to minimal: 200000, stalled 1527; mean attempt 1.08 ms (full grade, 1 thread)
+dug 50 holes:   50000; mean attempt 0.14 ms
+strategy             level     hardest         1 in
+full house           Easy            0        never
+naked single         Easy        18322            3
+hidden single        Easy        26443            2
+pointing             Medium      19547           10
+claiming             Medium       4823           41
+naked pair           Medium       8440           24
+hidden pair          Medium       4047           49
+naked triple         Medium        589          340
+hidden triple        Medium        173         1156
+naked quad           Hard           25         8000
+hidden quad          Hard            0        never
+X-Wing               Hard          342          585
+Skyscraper           Hard        12067           17
+2-String Kite        Hard         1340          149
+Crane                Hard          301          664
+Empty Rectangle      Hard          814          246
+XY-Wing              Hard         9923           20
+Unique Rectangle 1   Hard         2323           86
+Unique Rectangle 2   Hard          366          546
+Unique Rectangle 3   Hard          483          414
+Unique Rectangle 4   Hard          353          567
+Hidden Rectangle     Hard          428          467
+Swordfish            Master        178         1124
+XYZ-Wing             Master       1206          166
+W-Wing               Master       5563           36
+finned X-Wing        Master        564          355
+Remote Pair          Master         54         3704
+Simple Colouring     Master        205          976
+BUG+1                Master        933          214
+Jellyfish            Master          6        33333
+finned Swordfish     Master        618          324
+WXYZ-Wing            Master       6219           32
+finned Jellyfish     Master         28         7143
+X-Chain              Zen           204          980
+Grouped X-Chain      Zen           287          697
+3D Medusa            Zen          7179           28
+XY-Chain             Zen          4750           42
+AIC                  Zen         16259           12
+ALS-XZ               Zen          1229          163
+ALS-XY-Wing          Zen          1233          162
+Sue de Coq           Zen             1       200000
+Death Blossom        Zen            34         5882
+AIC with ALS         Zen          1957          102
