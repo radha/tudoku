@@ -732,6 +732,26 @@ fn draw_searching(frame: &mut Frame, area: Rect, t: crate::logic::Technique) {
     );
 }
 
+/// The practice search stopped without a puzzle (its workers failed).
+fn draw_search_failed(frame: &mut Frame, area: Rect, t: crate::logic::Technique) {
+    let (_, inner) = popup(frame, area, 52, 6, "Practice");
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from(""),
+            Line::styled(
+                format!("Couldn't find a puzzle with {}:", t.name()),
+                Style::default().fg(INK),
+            ),
+            Line::styled(
+                "something went wrong. Esc to close",
+                Style::default().fg(MUTED),
+            ),
+        ])
+        .alignment(Alignment::Center),
+        inner,
+    );
+}
+
 fn draw_paused(frame: &mut Frame, area: Rect) {
     let (_, inner) = popup(frame, area, 41, 6, "Paused");
     frame.render_widget(
@@ -956,6 +976,7 @@ fn draw_overlay(frame: &mut Frame, area: Rect, app: &App, overlay: Overlay, hits
         }
         Overlay::Stats => draw_stats(frame, area, app),
         Overlay::Searching(t) => draw_searching(frame, area, t),
+        Overlay::SearchFailed(t) => draw_search_failed(frame, area, t),
     }
 }
 
@@ -1630,6 +1651,26 @@ mod tests {
             "{screen}"
         );
         assert!(screen.contains("Esc to stop"), "{screen}");
+    }
+
+    #[test]
+    fn the_failure_note_names_the_strategy() {
+        use crate::logic::Technique;
+        let mut app = App::new(Store::none());
+        app.library = Some(crate::library::Library::Map {
+            at: Technique::UniqueRectangle4,
+        });
+        app.overlays
+            .push(Overlay::SearchFailed(Technique::UniqueRectangle4));
+        let screen = text(&draw(&app, MIN_W, MIN_H).0);
+        assert!(
+            screen.contains("Couldn't find a puzzle with Unique Rectangle 4:"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("something went wrong. Esc to close"),
+            "{screen}"
+        );
     }
 
     #[test]

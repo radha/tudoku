@@ -203,8 +203,10 @@ pub fn practice<R: Rng>(
 }
 
 /// A search for a puzzle to practise one technique, on every core. The
-/// first worker to find one hands it over and stops the rest. Dropping the
-/// search stops and joins every worker, each within one attempt.
+/// first worker to find one hands it over and stops the rest. A worker
+/// that panics just drops out; the search fails only once none is left.
+/// Dropping the search stops and joins every worker, each within one
+/// attempt.
 pub struct Search {
     technique: Technique,
     stop: Arc<AtomicBool>,
@@ -212,30 +214,57 @@ pub struct Search {
     workers: Vec<JoinHandle<()>>,
 }
 
+/// How a search is going.
+#[derive(Debug)]
+pub enum Progress {
+    /// Still looking.
+    Waiting,
+    /// A puzzle that suits.
+    Found(Deal),
+    /// Every worker stopped without one (they panicked, or none could be
+    /// started): nothing more will come.
+    Failed,
+}
+
 impl Search {
     /// Start searching for a puzzle that suits `t`: one worker per core,
     /// all widening together `WIDEN_AFTER` from now.
     pub fn start(t: Technique) -> Search {
+        let cores = thread::available_parallelism().map_or(1, NonZero::get);
+        Search::start_with(t, cores, |t, widen_at, stop| {
+            practice(t, &mut rand::rng(), widen_at, stop)
+        })
+    }
+
+    /// Start `workers` threads, each running `work(t, widen_at, stop)` and
+    /// handing over what it finds. A thread that can't be started is left
+    /// out, so this never panics.
+    fn start_with<F>(t: Technique, workers: usize, work: F) -> Search
+    where
+        F: Fn(Technique, Instant, &AtomicBool) -> Option<Deal> + Send + Sync + 'static,
+    {
         let stop = Arc::new(AtomicBool::new(false));
         let (send, found) = mpsc::channel();
         let widen_at = Instant::now() + WIDEN_AFTER;
-        let cores = thread::available_parallelism().map_or(1, NonZero::get);
-        let workers = (0..cores)
-            .map(|_| {
-                let stop = Arc::clone(&stop);
-                let send = send.clone();
-                thread::Builder::new()
+        let work = Arc::new(work);
+        let workers = (0..workers)
+            .filter_map(|_| {
+                let (stop, send, work) = (Arc::clone(&stop), send.clone(), Arc::clone(&work));
+                let spawned = thread::Builder::new()
                     .name("practice".into())
                     .spawn(move || {
-                        if let Some(deal) = practice(t, &mut rand::rng(), widen_at, &stop) {
+                        if let Some(deal) = work(t, widen_at, &stop) {
                             stop.store(true, Ordering::Relaxed);
                             // The search may already be gone.
                             let _ = send.send(deal);
                         }
-                    })
-                    .expect("spawn a practice worker")
+                    });
+                spawned.ok()
             })
             .collect();
+        // Only the workers hold a sender now: once they have all stopped,
+        // `poll` sees the channel close.
+        drop(send);
         Search {
             technique: t,
             stop,
@@ -249,9 +278,13 @@ impl Search {
         self.technique
     }
 
-    /// The puzzle found, if one has been yet. Never waits.
-    pub fn poll(&self) -> Option<Deal> {
-        self.found.try_recv().ok()
+    /// How the search is going. Never waits.
+    pub fn poll(&self) -> Progress {
+        match self.found.try_recv() {
+            Ok(deal) => Progress::Found(deal),
+            Err(mpsc::TryRecvError::Empty) => Progress::Waiting,
+            Err(mpsc::TryRecvError::Disconnected) => Progress::Failed,
+        }
     }
 }
 
@@ -270,6 +303,7 @@ mod tests {
     use super::*;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
+    use std::sync::atomic::AtomicUsize;
 
     #[test]
     fn indices_match_order() {
@@ -410,19 +444,55 @@ mod tests {
         assert!(practice(Technique::SueDeCoq, &mut rng, far(), &stop).is_none());
     }
 
+    /// Poll `search` until it has found a puzzle or failed.
+    fn outcome(search: &Search) -> Progress {
+        let started = Instant::now();
+        loop {
+            match search.poll() {
+                Progress::Waiting => {}
+                done => return done,
+            }
+            assert!(started.elapsed() < Duration::from_secs(30), "still waiting");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn a_search_finds_a_puzzle_on_its_own() {
         let search = Search::start(Technique::HiddenSingle);
         assert_eq!(search.technique(), Technique::HiddenSingle);
-        let started = Instant::now();
-        let d = loop {
-            if let Some(d) = search.poll() {
-                break d;
-            }
-            assert!(started.elapsed() < Duration::from_secs(30), "nothing found");
-            std::thread::sleep(Duration::from_millis(10));
+        let Progress::Found(d) = outcome(&search) else {
+            panic!("the search failed");
         };
         assert!(d.grade.uses(Technique::HiddenSingle));
+    }
+
+    #[test]
+    fn a_search_carries_on_when_a_worker_panics() {
+        // The first attempt to start panics; the other workers go on.
+        let calls = AtomicUsize::new(0);
+        let search = Search::start_with(Technique::HiddenSingle, 4, move |t, widen_at, stop| {
+            assert!(calls.fetch_add(1, Ordering::Relaxed) > 0, "a worker dies");
+            practice(t, &mut rand::rng(), widen_at, stop)
+        });
+        assert!(matches!(outcome(&search), Progress::Found(_)));
+    }
+
+    #[test]
+    fn a_search_fails_when_every_worker_dies() {
+        let search = Search::start_with(Technique::HiddenSingle, 3, |_, _, _| -> Option<Deal> {
+            panic!("every worker dies")
+        });
+        assert!(matches!(outcome(&search), Progress::Failed));
+    }
+
+    #[test]
+    fn a_search_with_no_workers_fails_at_once() {
+        // As when no worker thread could be started at all.
+        let search = Search::start_with(Technique::HiddenSingle, 0, |t, widen_at, stop| {
+            practice(t, &mut rand::rng(), widen_at, stop)
+        });
+        assert!(matches!(search.poll(), Progress::Failed));
     }
 
     #[test]

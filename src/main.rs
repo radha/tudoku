@@ -83,17 +83,25 @@ fn restore_terminal() {
     let _ = disable_raw_mode();
 }
 
+/// A thread other than the main one panicked, and its message was printed
+/// over the game: the event loop clears and redraws the whole screen.
+static SCREEN_SPOILED: AtomicBool = AtomicBool::new(false);
+
 /// Restore the terminal before a main-thread panic message prints, so it
 /// lands on the normal screen instead of vanishing with the alternate one.
-/// Panics on the dealing threads leave the screen alone: the main thread
-/// outlives them and deals the puzzle itself.
+/// Panics on the dealing and practice threads leave the terminal as it is:
+/// the main thread outlives them, and repaints over the message.
 fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        if thread::current().name() == Some("main") {
+        let main = thread::current().name() == Some("main");
+        if main {
             restore_terminal();
         }
         default_hook(info);
+        if !main {
+            SCREEN_SPOILED.store(true, Ordering::Relaxed);
+        }
     }));
 }
 
@@ -297,9 +305,22 @@ fn event_loop(
             SearchChange::Stop => search = None,
             SearchChange::Keep => {}
         }
-        if let Some(found) = search.as_ref().and_then(deal::Search::poll) {
-            search = None;
-            app.practice_found(found);
+        match search.as_ref().map(deal::Search::poll) {
+            Some(deal::Progress::Found(found)) => {
+                search = None;
+                app.practice_found(found);
+                dirty = true;
+            }
+            Some(deal::Progress::Failed) => {
+                search = None;
+                app.practice_failed();
+                dirty = true;
+            }
+            Some(deal::Progress::Waiting) | None => {}
+        }
+        // A worker's panic message is on screen: paint it all again.
+        if SCREEN_SPOILED.swap(false, Ordering::Relaxed) {
+            term.clear()?;
             dirty = true;
         }
 
@@ -564,6 +585,18 @@ mod tests {
                 "{wanted:?} {running:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_panic_off_the_main_thread_asks_for_a_repaint() {
+        install_panic_hook();
+        SCREEN_SPOILED.store(false, Ordering::Relaxed);
+        let worker = thread::Builder::new()
+            .name("practice".into())
+            .spawn(|| panic!("a worker dies"))
+            .unwrap();
+        assert!(worker.join().is_err());
+        assert!(SCREEN_SPOILED.load(Ordering::Relaxed));
     }
 
     #[test]

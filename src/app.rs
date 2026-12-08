@@ -50,6 +50,8 @@ pub enum Overlay {
     Stats,
     /// Looking for a puzzle to practise this technique; Esc stops.
     Searching(Technique),
+    /// The search for this technique stopped without a puzzle.
+    SearchFailed(Technique),
 }
 
 /// Something that loses work, asked about first.
@@ -396,6 +398,10 @@ impl App {
             },
             Some(Overlay::Searching(_)) => match code {
                 Esc => Action::Close,
+                _ => return None,
+            },
+            Some(Overlay::SearchFailed(_)) => match code {
+                Esc | Enter | Char(' ') => Action::Close,
                 _ => return None,
             },
         };
@@ -1032,6 +1038,17 @@ impl App {
     fn request_practice(&mut self, t: Technique) {
         self.practising = Some(t);
         self.overlays.push(Overlay::Searching(t));
+    }
+
+    /// The practice search stopped without a puzzle: say so in place of
+    /// the note, unless it was stopped meanwhile.
+    pub fn practice_failed(&mut self) {
+        let Some(t) = self.practising.take() else {
+            return;
+        };
+        self.overlays
+            .retain(|o| !matches!(o, Overlay::Searching(_)));
+        self.overlays.push(Overlay::SearchFailed(t));
     }
 
     /// The practice search found `deal`: play it as an ordinary game at
@@ -2193,6 +2210,30 @@ mod tests {
         key(&mut app, KeyCode::Esc);
         app.practice_found(practice_deal(at));
         assert!(app.game.is_none());
+        assert_eq!(app.library, Some(Library::Lesson { at, stage: 0 }));
+    }
+
+    #[test]
+    fn a_failed_search_says_so_and_esc_closes_it() {
+        let at = Technique::XWing;
+        let mut app = reading(at);
+        key(&mut app, KeyCode::Char('d'));
+        app.practice_failed();
+        assert_eq!(app.practising, None);
+        assert_eq!(app.overlays, [Overlay::SearchFailed(at)]);
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.overlays, []);
+        assert_eq!(app.library, Some(Library::Lesson { at, stage: 0 }));
+    }
+
+    #[test]
+    fn a_failure_after_esc_changes_nothing() {
+        let at = Technique::XWing;
+        let mut app = reading(at);
+        key(&mut app, KeyCode::Char('d'));
+        key(&mut app, KeyCode::Esc);
+        app.practice_failed();
+        assert_eq!(app.overlays, []);
         assert_eq!(app.library, Some(Library::Lesson { at, stage: 0 }));
     }
 

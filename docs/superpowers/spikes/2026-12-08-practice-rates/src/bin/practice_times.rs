@@ -1,7 +1,7 @@
 //! Throwaway: how long the built practice search (`deal::Search`, every
 //! core) takes to hand back a puzzle for each strategy. Median of five.
 use std::time::{Duration, Instant};
-use tudoku_core::deal::{Search, level_of};
+use tudoku_core::deal::{Progress, Search, level_of};
 use tudoku_core::logic::Technique;
 
 fn main() {
@@ -13,8 +13,10 @@ fn main() {
                 let started = Instant::now();
                 let search = Search::start(t);
                 loop {
-                    if search.poll().is_some() {
-                        break started.elapsed();
+                    match search.poll() {
+                        Progress::Found(_) => break started.elapsed(),
+                        Progress::Failed => panic!("the search failed"),
+                        Progress::Waiting => {}
                     }
                     std::thread::sleep(Duration::from_millis(1));
                 }
