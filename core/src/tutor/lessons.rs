@@ -541,6 +541,23 @@ pub fn lesson(t: Technique) -> Lesson {
             ],
             roles: ("fish cells", "fins"),
         },
+        ExtendedRectangle => Lesson {
+            setup: &[
+                "Find six empty cells in two rows that pass through the same three boxes, one cell above the other in each box. These are the six cells.",
+                "Five of the six cells fit only three digits between them. The sixth fits some of those three and at least one extra digit.",
+            ],
+            logic: &[
+                "Suppose the six cells held only the three digits. Each row has three of the six cells, so it would hold each of the three digits once there.",
+                "Swapping the two rows' digits in the six cells would then leave every row, column and box with the same digits, so the puzzle would have a second solution, as with the Unique Rectangle. A proper puzzle has only one.",
+            ],
+            result: &[
+                "So the sixth cell can't be any of the three digits: remove them from it.",
+                "The six cells may instead fit just one extra digit besides the three, in two or more of the cells.",
+                "Then one of those cells must be the extra digit, or the six cells would hold only the three digits. Any cell that sees all of them can't be the extra digit.",
+                "It works the same with rows and columns swapped: two columns that pass through the same three boxes, one cell beside the other in each box.",
+            ],
+            roles: ("extra digit", "six cells"),
+        },
         XChain => Lesson {
             setup: &[
                 "Pick a digit, and find a chain of cells where it fits. The first and last cells of the chain are its ends.",
@@ -758,6 +775,7 @@ pub fn gist(t: Technique) -> &'static str {
         FinnedSwordfish => "a Swordfish on three rows or columns, plus fins in one box",
         WXYZWing => "a pivot and three cells fitting four digits, one loose",
         FinnedJellyfish => "a Jellyfish on four rows or columns, plus fins in one box",
+        ExtendedRectangle => "a Unique Rectangle on six cells in two rows or columns",
         XChain => "one digit's strong and weak links, chained",
         GroupedXChain => "an X-Chain whose links may also join groups of cells",
         Medusa => "Simple Colouring across a cell's two digits as well",

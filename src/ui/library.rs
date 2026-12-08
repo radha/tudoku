@@ -214,7 +214,7 @@ mod tests {
         });
         let (lines, hits) = draw(&app, MIN_W, MIN_H);
         let screen = text(&lines);
-        for (d, n) in Difficulty::ALL.iter().zip([3, 6, 13, 12, 10]) {
+        for (d, n) in Difficulty::ALL.iter().zip([3, 6, 13, 13, 10]) {
             let heading = format!("{} {n}", d.name().to_uppercase());
             assert!(screen.contains(&heading), "{screen}");
         }
@@ -228,6 +228,10 @@ mod tests {
         assert!(
             screen.contains("Unique Rectangle 2  Finned Swordfish"),
             "the longest names keep a gap: {screen}"
+        );
+        assert!(
+            screen.contains("Hidden Rectangle    Extended Rectangle"),
+            "the longest name is drawn whole: {screen}"
         );
         let line = format!("Skyscraper  {}", gist(Technique::Skyscraper));
         assert!(screen.contains(&line), "{screen}");

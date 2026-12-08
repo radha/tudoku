@@ -507,6 +507,125 @@ impl Grid {
         }
         fits
     }
+
+    /// Six empty cells in two rows of one band and three columns, one in
+    /// each stack, or the same turned round, so each box holds two of
+    /// them. If they held only three digits, each row would hold all
+    /// three there, and the two rows could swap their digits for a second
+    /// solution. Type 1 is looked for on every shape before type 2.
+    pub(super) fn extended_rectangle(&self) -> Option<Step> {
+        let open = || {
+            extended_rectangle_shapes()
+                .filter(|(cells, _)| cells.iter().all(|&c| self.values[c] == 0))
+        };
+        open()
+            .find_map(|(cells, lines)| self.extended_rectangle_type_1(cells, lines))
+            .or_else(|| {
+                open().find_map(|(cells, lines)| self.extended_rectangle_type_2(cells, lines))
+            })
+    }
+
+    /// Five of the six fit only three digits between them, and the sixth
+    /// fits some of them and something else. The sixth can't be any of
+    /// the three, or all six would hold only them.
+    fn extended_rectangle_type_1(&self, cells: [usize; 6], lines: [usize; 2]) -> Option<Step> {
+        let (odd, digits) = cells.iter().find_map(|&odd| {
+            let digits = cells
+                .iter()
+                .filter(|&&c| c != odd)
+                .fold(0, |m, &c| m | self.cands[c]);
+            let fits = self.cands[odd];
+            (digits.count_ones() == 3 && fits & digits != 0 && fits & !digits != 0)
+                .then_some((odd, digits))
+        })?;
+        let five: Vec<usize> = cells.iter().copied().filter(|&c| c != odd).collect();
+        let removals = vec![(odd, self.cands[odd] & digits)];
+        let why = self.why(|| {
+            format!(
+                "{} fit only {}. If {} were {} too, {} could swap their digits in the six cells \
+             for a second solution, but the puzzle has just one (Extended Rectangle). So {}.",
+                cell_list(&five),
+                digit_list(digits),
+                rc(odd),
+                digit_choice(digits),
+                line_names(lines),
+                cant_be(&removals),
+            )
+        });
+        let pattern = self.pattern(|| {
+            let mut marks = self.marks(five.iter().copied(), digits, Role::Other);
+            marks.extend(self.marks([odd], !digits, Role::Key));
+            Pattern {
+                cells: cells.to_vec(),
+                marks,
+                ..Pattern::default()
+            }
+        });
+        self.eliminating(Technique::ExtendedRectangle, removals, pattern, why)
+    }
+
+    /// The six fit four digits between them, and one of them, the extra
+    /// digit, fits two or more of the six. Without it they would fit only
+    /// three, so one of the cells it fits is it: no cell that sees all of
+    /// those can be.
+    fn extended_rectangle_type_2(&self, cells: [usize; 6], lines: [usize; 2]) -> Option<Step> {
+        let all = cells.iter().fold(0, |m, &c| m | self.cands[c]);
+        if all.count_ones() != 4 {
+            return None;
+        }
+        let fitting = |z: usize| -> Vec<usize> {
+            cells
+                .iter()
+                .copied()
+                .filter(|&c| self.cands[c] & 1 << z != 0)
+                .collect()
+        };
+        // (how many of the six it fits, digit): the fewest first, and on a
+        // tie the smaller digit.
+        let mut extras: Vec<(usize, usize)> = bits(all)
+            .map(|z| (fitting(z).len(), z))
+            .filter(|&(n, _)| n >= 2)
+            .collect();
+        extras.sort_unstable();
+        extras.into_iter().find_map(|(_, z)| {
+            let holders = fitting(z);
+            let removals: Vec<(usize, u16)> = peers(holders[0])
+                .filter(|&c| self.cands[c] & 1 << z != 0 && holders.iter().all(|&h| sees(c, h)))
+                .map(|c| (c, 1 << z))
+                .collect();
+            if removals.is_empty() {
+                return None;
+            }
+            let digits = all & !(1 << z);
+            let why = self.why(|| {
+                let neither = if holders.len() == 2 {
+                    "neither"
+                } else {
+                    "none"
+                };
+                format!(
+                    "{} fit only {}, besides {z} in {}. If {neither} were {z}, {} could swap \
+                 their digits in the six cells for a second solution, but the puzzle has just \
+                 one (Extended Rectangle). So one of them is {z}, and {}.",
+                    cell_list(&cells),
+                    digit_list(digits),
+                    cell_list(&holders),
+                    line_names(lines),
+                    cant_be(&removals),
+                )
+            });
+            let pattern = self.pattern(|| {
+                let mut marks = self.marks(cells, digits, Role::Other);
+                marks.extend(self.marks(holders.iter().copied(), 1 << z, Role::Key));
+                Pattern {
+                    cells: cells.to_vec(),
+                    marks,
+                    ..Pattern::default()
+                }
+            });
+            self.eliminating(Technique::ExtendedRectangle, removals, pattern, why)
+        })
+    }
 }
 
 /// For each house, how many of its cells each digit fits.
@@ -526,10 +645,45 @@ fn leaves_a_bug(mut fits: Fits, wide: &[usize], extras: &[u16]) -> bool {
     fits.iter().flatten().all(|&k| matches!(k, 0 | 2))
 }
 
+/// Every shape an Extended Rectangle can take, in the order they are
+/// tried: two rows of one band and three columns, one in each stack, then
+/// the same turned round. Each is its six cells in reading order and its
+/// two rows (or columns) as indexes into `HOUSES`.
+fn extended_rectangle_shapes() -> impl Iterator<Item = ([usize; 6], [usize; 2])> {
+    [false, true].into_iter().flat_map(|turned| {
+        // Two rows of one band (or columns of one stack), 0 to 8.
+        let pairs = (0..N).flat_map(|a| (a + 1..(a / 3 + 1) * 3).map(move |b| (a, b)));
+        pairs.flat_map(move |(a, b)| {
+            // A column in each stack (or a row in each band).
+            (0..27).map(move |k| {
+                let [x, y, z] = [k / 9, 3 + k / 3 % 3, 6 + k % 3];
+                let at = |line, across| {
+                    if turned {
+                        idx(across, line)
+                    } else {
+                        idx(line, across)
+                    }
+                };
+                let mut cells = [at(a, x), at(a, y), at(a, z), at(b, x), at(b, y), at(b, z)];
+                cells.sort_unstable();
+                let house = |line| if turned { N + line } else { line };
+                (cells, [house(a), house(b)])
+            })
+        })
+    })
+}
+
+/// Two rows or two columns, from their indexes into `HOUSES`: "rows 1
+/// and 2", "columns 4 and 6".
+fn line_names([a, b]: [usize; 2]) -> String {
+    let kind = ["rows", "columns"][a / N];
+    format!("{kind} {} and {}", a % N + 1, b % N + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::logic::testing::{removals, staged};
-    use crate::logic::{Effect, Grid, Mark, Role, Technique};
+    use crate::logic::{Effect, Grid, Mark, Role, Step, Technique};
     use crate::sudoku::{CELLS, N, idx, test_board};
 
     fn marks(cells: &[usize], digits: &[u8], role: Role) -> Vec<Mark> {
@@ -957,5 +1111,137 @@ mod tests {
         let mut grid = shared_extra_board();
         grid.cands[idx(8, 8)] = 1 << 9;
         assert!(grid.bug_plus_n().is_none());
+    }
+
+    /// The `Role::Key` marks of a step, as (cell, digit).
+    fn keys(step: &Step) -> Vec<(usize, u8)> {
+        step.pattern
+            .marks
+            .iter()
+            .filter(|m| m.role == Role::Key)
+            .map(|m| (m.cell, m.digit))
+            .collect()
+    }
+
+    /// Rows 1 and 2, columns 1, 4 and 7: five cells fit only 1, 2 and 3,
+    /// and r2c7 fits 1, 2 and 5.
+    const TYPE_1_IN_ROWS: [(usize, &[u8]); 6] = [
+        (idx(0, 0), &[1, 2]),
+        (idx(0, 3), &[2, 3]),
+        (idx(0, 6), &[1, 3]),
+        (idx(1, 0), &[2, 3]),
+        (idx(1, 3), &[1, 3]),
+        (idx(1, 6), &[1, 2, 5]),
+    ];
+
+    #[test]
+    fn extended_rectangle_type_1_in_rows() {
+        let step = staged(&TYPE_1_IN_ROWS).extended_rectangle();
+        let s = step.as_ref().unwrap();
+        assert_eq!(s.technique, Technique::ExtendedRectangle);
+        let six = [(0, 0), (0, 3), (0, 6), (1, 0), (1, 3), (1, 6)].map(|(r, c)| idx(r, c));
+        assert_eq!(s.pattern.cells, six);
+        assert_eq!(keys(s), [(idx(1, 6), 5)]);
+        let others = s.pattern.marks.iter().filter(|m| m.role == Role::Other);
+        assert_eq!(others.count(), 10, "the five cells' digits");
+        assert!(s.why.contains("(Extended Rectangle)"), "{}", s.why);
+        assert_eq!(
+            s.why,
+            "r1c1, r1c4, r1c7, r2c1 and r2c4 fit only 1, 2 and 3. If r2c7 were 1, 2 or 3 \
+             too, rows 1 and 2 could swap their digits in the six cells for a second \
+             solution, but the puzzle has just one (Extended Rectangle). So r2c7 can't be \
+             1 or 2."
+        );
+        assert_eq!(removals(step), [(idx(1, 6), 1 << 1 | 1 << 2)]);
+    }
+
+    #[test]
+    fn extended_rectangle_type_1_in_columns() {
+        // The same digits turned round: columns 1 and 2, rows 1, 4 and 7.
+        let step = staged(&[
+            (idx(0, 0), &[1, 2]),
+            (idx(3, 0), &[2, 3]),
+            (idx(6, 0), &[1, 3]),
+            (idx(0, 1), &[2, 3]),
+            (idx(3, 1), &[1, 3]),
+            (idx(6, 1), &[1, 2, 5]),
+        ])
+        .extended_rectangle();
+        let s = step.as_ref().unwrap();
+        let six = [(0, 0), (0, 1), (3, 0), (3, 1), (6, 0), (6, 1)].map(|(r, c)| idx(r, c));
+        assert_eq!(s.pattern.cells, six, "reading order");
+        assert!(
+            s.why.contains("columns 1 and 2 could swap their digits"),
+            "{}",
+            s.why
+        );
+        assert_eq!(removals(step), [(idx(6, 1), 1 << 1 | 1 << 2)]);
+    }
+
+    #[test]
+    fn extended_rectangle_type_2() {
+        // 5 fits r2c1 and r2c4, so one of them is 5. r2c9 sees both;
+        // r3c1 sees only r2c1.
+        let step = staged(&[
+            (idx(0, 0), &[1, 2]),
+            (idx(0, 3), &[2, 3]),
+            (idx(0, 6), &[1, 3]),
+            (idx(1, 0), &[2, 3, 5]),
+            (idx(1, 3), &[1, 3, 5]),
+            (idx(1, 6), &[1, 2]),
+            (idx(1, 8), &[5, 8]),
+            (idx(2, 0), &[5, 9]),
+        ])
+        .extended_rectangle();
+        let s = step.as_ref().unwrap();
+        assert_eq!(s.technique, Technique::ExtendedRectangle);
+        assert_eq!(keys(s), [(idx(1, 0), 5), (idx(1, 3), 5)]);
+        assert_eq!(
+            s.why,
+            "r1c1, r1c4, r1c7, r2c1, r2c4 and r2c7 fit only 1, 2 and 3, besides 5 in r2c1 \
+             and r2c4. If neither were 5, rows 1 and 2 could swap their digits in the six \
+             cells for a second solution, but the puzzle has just one (Extended Rectangle). \
+             So one of them is 5, and r2c9 can't be 5."
+        );
+        assert_eq!(removals(step), [(idx(1, 8), 1 << 5)]);
+    }
+
+    #[test]
+    fn extended_rectangle_type_2_moves_on_when_an_extra_digit_removes_nothing() {
+        // 3 fits two of the six (r1c4 and r2c1) and 5 three (row 1), so 3
+        // is tried first, but no cell that sees both fits it. 5 is next.
+        let step = staged(&[
+            (idx(0, 0), &[1, 2, 5]),
+            (idx(0, 3), &[2, 3, 5]),
+            (idx(0, 6), &[1, 2, 5]),
+            (idx(1, 0), &[2, 3]),
+            (idx(1, 3), &[1, 2]),
+            (idx(1, 6), &[1, 2]),
+            (idx(0, 8), &[5, 8]),
+        ])
+        .extended_rectangle();
+        assert_eq!(
+            keys(step.as_ref().unwrap()),
+            [(idx(0, 0), 5), (idx(0, 3), 5), (idx(0, 6), 5)]
+        );
+        assert_eq!(removals(step), [(idx(0, 8), 1 << 5)]);
+    }
+
+    #[test]
+    fn an_extended_rectangle_needs_one_band() {
+        // The type 1 digits on rows 1 and 4.
+        let rows_1_and_4 = TYPE_1_IN_ROWS.map(|(c, d)| if c < N { (c, d) } else { (c + 2 * N, d) });
+        assert!(staged(&rows_1_and_4).extended_rectangle().is_none());
+    }
+
+    #[test]
+    fn an_extended_rectangle_needs_six_empty_cells() {
+        // Without r2c7 the other five can't make the pattern. Without
+        // r1c1 the rest would, if a filled cell (no candidates) counted.
+        for filled in [5, 0] {
+            let mut cells = TYPE_1_IN_ROWS.to_vec();
+            cells.remove(filled);
+            assert!(staged(&cells).extended_rectangle().is_none(), "{filled}");
+        }
     }
 }
