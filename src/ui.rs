@@ -716,8 +716,9 @@ fn draw_help(frame: &mut Frame, area: Rect) {
 }
 
 /// The practice search at work: what it looks for, and how to stop it.
-fn draw_searching(frame: &mut Frame, area: Rect, t: crate::logic::Technique) {
-    let (_, inner) = popup(frame, area, 52, 6, "Practice");
+/// Returns the note's frame.
+fn draw_searching(frame: &mut Frame, area: Rect, t: crate::logic::Technique) -> Rect {
+    let (r, inner) = popup(frame, area, 52, 6, "Practice");
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(""),
@@ -730,6 +731,7 @@ fn draw_searching(frame: &mut Frame, area: Rect, t: crate::logic::Technique) {
         .alignment(Alignment::Center),
         inner,
     );
+    r
 }
 
 /// The practice search stopped without a puzzle (its workers failed).
@@ -975,7 +977,12 @@ fn draw_overlay(frame: &mut Frame, area: Rect, app: &App, overlay: Overlay, hits
             push_hit(hits, no, Some(Action::Close));
         }
         Overlay::Stats => draw_stats(frame, area, app),
-        Overlay::Searching(t) => draw_searching(frame, area, t),
+        Overlay::Searching(t) => {
+            // Only Esc stops a search, as the note says, or a click
+            // outside it: a click on the note does nothing.
+            let r = draw_searching(frame, area, t);
+            push_hit(hits, r, None);
+        }
         Overlay::SearchFailed(t) => draw_search_failed(frame, area, t),
     }
 }
@@ -1651,6 +1658,31 @@ mod tests {
             "{screen}"
         );
         assert!(screen.contains("Esc to stop"), "{screen}");
+    }
+
+    #[test]
+    fn a_click_on_the_search_note_keeps_it_searching() {
+        // The note says Esc stops the search: a click on the note must not
+        // throw a long search away. A click outside it stops it, as
+        // outside any popup.
+        use crate::logic::Technique;
+        let mut app = App::new(Store::none());
+        app.library = Some(Library::Map {
+            at: Technique::SueDeCoq,
+        });
+        app.overlays.push(Overlay::Searching(Technique::SueDeCoq));
+        let (lines, hits) = draw(&app, MIN_W, MIN_H);
+        let y = lines
+            .iter()
+            .position(|l| l.contains("Looking for a puzzle"))
+            .unwrap() as u16;
+        // The note is centred, so the screen's middle column is on it.
+        assert_eq!(hit_at(&hits, MIN_W / 2, y), None, "a click on the note");
+        assert_eq!(
+            hit_at(&hits, 2, MIN_H - 2),
+            Some(Action::Close),
+            "a click outside it"
+        );
     }
 
     #[test]

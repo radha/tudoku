@@ -1924,6 +1924,24 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn every_step_fits_the_library_window_whole() {
+        // The library's lesson pane has one key line more than the tutor's,
+        // so its steps window is the shorter: what fits the tutor's window
+        // may not fit this one.
+        for &t in Technique::ALL {
+            let view = steps_view(&example(t).unwrap(), LIBRARY_KEY_ROWS);
+            for step in numbered(t) {
+                let rows = wrap(&step, TEXT_W).len();
+                assert!(
+                    rows <= view.window,
+                    "{t:?}: {rows} rows, window {}: {step}",
+                    view.window
+                );
+            }
+        }
+    }
+
     /// A row of the side panel's text as `buf` has it, from its first
     /// column of text, and that column.
     fn panel_row(buf: &Buffer, y: u16) -> (String, u16) {
