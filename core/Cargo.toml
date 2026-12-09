@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 rand = "0.10.4"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 dirs = { version = "7.0.0", optional = true }
 
