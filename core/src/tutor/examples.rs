@@ -170,6 +170,28 @@ mod tests {
     }
 
     #[test]
+    fn only_the_bugs_show_every_note_and_only_a_loop_is_drawn_round() {
+        let sees = |a: usize, b: usize| sudoku::peers(a).any(|p| p == b);
+        for &t in Technique::ALL {
+            let p = example(t).unwrap_or_else(|| panic!("{t:?}")).step.pattern;
+            let bug = matches!(t, Technique::BugPlusOne | Technique::BugPlusN);
+            assert_eq!(p.all_notes, bug, "{t:?}");
+            if t == Technique::UniqueLoop {
+                assert_eq!(p.ring, p.cells, "the loop's cells, in loop order");
+                for (k, &c) in p.ring.iter().enumerate() {
+                    let next = p.ring[(k + 1) % p.ring.len()];
+                    assert!(
+                        sees(c, next),
+                        "{t:?}: each cell sees the next, the last the first"
+                    );
+                }
+            } else {
+                assert!(p.ring.is_empty(), "{t:?}");
+            }
+        }
+    }
+
+    #[test]
     fn every_technique_has_a_worked_example() {
         for &t in Technique::ALL {
             let e = example(t).unwrap_or_else(|| panic!("{t:?}"));

@@ -232,6 +232,12 @@ pub struct Pattern {
     pub placed: Vec<usize>,
     pub marks: Vec<Mark>,
     pub links: Vec<Link>,
+    /// Every empty cell's notes stay visible, untinted: the step reasons
+    /// from the whole board, as the BUGs do.
+    pub all_notes: bool,
+    /// Cells joined by a line in this order, the last back to the first:
+    /// the closed loop a Unique Loop goes round. Empty for other steps.
+    pub ring: Vec<usize>,
 }
 
 /// One deduction: what it does, the pattern behind it and why it holds.

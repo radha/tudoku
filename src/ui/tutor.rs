@@ -797,8 +797,9 @@ pub(super) fn draw_focus_board(
                 continue;
             }
             // Notes show all along the pattern's houses too, so you can
-            // check what it says about the rest of them.
-            let shown = pat[i] || touched[i] || band[i];
+            // check what it says about the rest of them, and everywhere for
+            // a step that reasons from the whole board.
+            let shown = pat[i] || touched[i] || band[i] || pattern.all_notes;
             for d in 1..=9u8 {
                 let bit = 1u16 << d;
                 let wanted = match pattern.digit {
@@ -914,6 +915,7 @@ pub(super) fn draw_focus_board(
             line(tx, y, vertical);
         }
     }
+    draw_ring(buf, ox, oy, &pattern.ring);
     put(buf, &chips);
     // Placed digits go on last and whole, so a line through one looks
     // interrupted by it rather than splitting its two columns.
@@ -926,6 +928,78 @@ pub(super) fn draw_focus_board(
         buf[(x + CELL_W / 2, labels_y)]
             .set_char(char::from(b'1' + c as u8))
             .set_style(label);
+    }
+}
+
+/// The way a ring's line leaves a point.
+#[derive(Clone, Copy)]
+enum Way {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// The thin, rounded glyph joining two ways out of one point.
+fn ring_glyph(a: Way, b: Way) -> char {
+    use Way::{Down, Left, Right, Up};
+    match (a, b) {
+        (Down, Right) | (Right, Down) => '╭',
+        (Down, Left) | (Left, Down) => '╮',
+        (Up, Right) | (Right, Up) => '╰',
+        (Up, Left) | (Left, Up) => '╯',
+        (Left | Right, Left | Right) => '─',
+        (Up | Down, Up | Down) => '│',
+    }
+}
+
+/// A loop's cells joined in order, the last back to the first, centre to
+/// centre in a thin INK line that is neither link's. Cells in a row or a
+/// column join straight. Two cells of a box that share neither join down
+/// (or up) to the grid line beside the first, across, and on into the
+/// second: each cell has one step along its row and one down its column
+/// or box, so its two lines leave it two different ways, and its centre
+/// gets the corner or straight they make.
+fn draw_ring(buf: &mut ratatui::buffer::Buffer, ox: u16, oy: u16, ring: &[usize]) {
+    let centre = |c: usize| {
+        let (x, y) = cell_screen(ox, oy, c / 9, c % 9);
+        slot(x, y, 5)
+    };
+    let mut line = |x: u16, y: u16, ch: char| {
+        buf[(x, y)].set_char(ch).set_fg(INK);
+    };
+    let across = |from: u16, to: u16| if to > from { Way::Right } else { Way::Left };
+    let upright = |from: u16, to: u16| if to > from { Way::Down } else { Way::Up };
+    let between = |a: u16, b: u16| a.min(b) + 1..a.max(b);
+    let mut ways: Vec<Vec<Way>> = vec![Vec::new(); ring.len()];
+    for k in 0..ring.len() {
+        let next = (k + 1) % ring.len();
+        let ((ax, ay), (bx, by)) = (centre(ring[k]), centre(ring[next]));
+        if ay == by {
+            between(ax, bx).for_each(|x| line(x, ay, '─'));
+            ways[k].push(across(ax, bx));
+            ways[next].push(across(bx, ax));
+            continue;
+        }
+        if ax != bx {
+            let (_, top) = cell_screen(ox, oy, ring[k] / 9, ring[k] % 9);
+            let gy = if by > ay { top + CELL_H } else { top - 1 };
+            between(ay, gy).for_each(|y| line(ax, y, '│'));
+            line(ax, gy, ring_glyph(upright(gy, ay), across(ax, bx)));
+            between(ax, bx).for_each(|x| line(x, gy, '─'));
+            line(bx, gy, ring_glyph(across(bx, ax), upright(gy, by)));
+            between(gy, by).for_each(|y| line(bx, y, '│'));
+        } else {
+            between(ay, by).for_each(|y| line(ax, y, '│'));
+        }
+        ways[k].push(upright(ay, by));
+        ways[next].push(upright(by, ay));
+    }
+    for (k, &c) in ring.iter().enumerate() {
+        if let [a, b] = ways[k][..] {
+            let (x, y) = centre(c);
+            line(x, y, ring_glyph(a, b));
+        }
     }
 }
 
@@ -1608,6 +1682,85 @@ pub(crate) mod tests {
             .filter(|l| !l.is_empty())
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    #[test]
+    fn a_bug_example_shows_every_empty_cells_notes() {
+        // BUG+n reasons from every cell's notes, so none are hidden, and
+        // only its own cells are tinted.
+        let t = Technique::BugPlusN;
+        let ex = example(t).unwrap();
+        let buf = screen(&app_explaining(t, 0), W, 50);
+        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let outside: Vec<usize> = (0..CELLS)
+            .filter(|&i| ex.values[i] == 0 && !ex.step.pattern.cells.contains(&i))
+            .collect();
+        assert!(outside.len() > 10, "{outside:?}");
+        for i in outside {
+            let (x, y) = cell_screen(ox, oy, i / 9, i % 9);
+            assert_eq!(buf[(x, y)].bg, SURFACE, "{} is untinted", rc(i));
+            for d in 1..=9u8 {
+                let (sx, sy) = slot(x, y, d);
+                let fits = ex.cands[i] & 1 << d != 0;
+                let want = if fits {
+                    char::from(b'0' + d).to_string()
+                } else {
+                    " ".into()
+                };
+                assert_eq!(buf[(sx, sy)].symbol(), want, "{} note {d}", rc(i));
+            }
+        }
+    }
+
+    #[test]
+    fn a_unique_loop_example_draws_its_loop() {
+        // The loop runs r2c6, r2c9, r3c9, r3c4, r5c4, r5c6 and back: along
+        // row 2 from r2c6 and down column 6 to r5c6, so r2c6, with no 5 in
+        // the middle of its notes, shows the corner between them.
+        let t = Technique::UniqueLoop;
+        let ring = example(t).unwrap().step.pattern.ring;
+        assert_eq!(ring.first(), Some(&idx(1, 5)));
+        assert_eq!(ring.last(), Some(&idx(4, 5)));
+        let buf = screen(&app_explaining(t, 0), W, 50);
+        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let centre = |c: usize| {
+            let (x, y) = cell_screen(ox, oy, c / 9, c % 9);
+            slot(x, y, 5)
+        };
+        let (x, y) = centre(idx(1, 5));
+        assert_eq!(buf[(x, y)].symbol(), "╭");
+        assert_eq!(buf[(x, y)].fg, INK, "neither link colour");
+        let right = centre(idx(1, 8)).0;
+        assert!((x + 1..right).any(|gx| buf[(gx, y)].symbol() == "─"));
+        let down = centre(idx(4, 5)).1;
+        assert!((y + 1..down).any(|gy| buf[(x, gy)].symbol() == "│"));
+    }
+
+    #[test]
+    fn a_ring_turns_through_a_box_on_the_grid_line() {
+        // r1c4 to r2c5 share only box 2: down from r1c4 to the line under
+        // row 1, across, and down into r2c5. r1c4's row step leaves it to
+        // the left, so its centre turns left and down.
+        let ring = [idx(0, 0), idx(0, 3), idx(1, 4), idx(4, 4), idx(4, 0)];
+        let area = Rect::new(0, 0, W, 50);
+        let mut buf = Buffer::empty(area);
+        let (ox, oy) = board_origin(area);
+        draw_ring(&mut buf, ox, oy, &ring);
+        let centre = |c: usize| {
+            let (x, y) = cell_screen(ox, oy, c / 9, c % 9);
+            slot(x, y, 5)
+        };
+        let ((ax, ay), (bx, by)) = (centre(idx(0, 3)), centre(idx(1, 4)));
+        let gy = cell_screen(ox, oy, 0, 3).1 + CELL_H;
+        let at = |x: u16, y: u16| buf[(x, y)].symbol().to_string();
+        assert_eq!(at(ax, ay), "╮");
+        assert_eq!(at(ax, ay + 1), "│");
+        assert_eq!(at(ax, gy), "╰");
+        assert!((ax + 1..bx).all(|x| at(x, gy) == "─"));
+        assert_eq!(at(bx, gy), "╮");
+        assert_eq!(at(bx, by), "│", "r2c5 goes on down column 5");
+        assert_eq!(at(centre(idx(0, 0)).0, ay), "╭");
+        assert_eq!(buf[(ax, gy)].fg, INK);
     }
 
     #[test]

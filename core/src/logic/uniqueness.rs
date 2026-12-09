@@ -396,6 +396,7 @@ impl Grid {
         let pattern = self.pattern(|| Pattern {
             cells: vec![odd],
             marks: self.marks([odd], self.cands[odd], Role::Key),
+            all_notes: true,
             ..Pattern::default()
         });
         Some(self.placing(Technique::BugPlusOne, odd, digit as u8, pattern, why))
@@ -477,8 +478,9 @@ impl Grid {
                 .map(|&c| format!("{} with {}", rc(c), digit_list(self.cands[c])));
             let named = each.iter().map(|&(e, x)| format!("{x} in {}", rc(e)));
             format!(
-                "Every empty cell fits two digits, except {}. One of the extra digits, {}, must be \
-             true, or the rest would be a BUG, with no solution or several (BUG+n). So {}.",
+                "Every empty cell fits two digits, except {}. At least one of the extra digits, {}, \
+             goes in its cell, or the rest would be a BUG, with no solution or several (BUG+n). \
+             So {}.",
                 clauses(cells),
                 listing(named, "and"),
                 cant_be(&removals),
@@ -491,6 +493,7 @@ impl Grid {
                 .zip(extras)
                 .flat_map(|(&c, &x)| self.marks([c], x, Role::Key))
                 .collect(),
+            all_notes: true,
             ..Pattern::default()
         });
         self.eliminating(Technique::BugPlusN, removals, pattern, why)
@@ -792,6 +795,7 @@ impl Grid {
         Pattern {
             cells: cells.to_vec(),
             marks,
+            ring: cells.to_vec(),
             ..Pattern::default()
         }
     }
@@ -1244,6 +1248,7 @@ mod tests {
             }
         );
         assert_eq!(step.pattern.cells, [idx(0, 0)]);
+        assert!(step.pattern.all_notes, "it reasons from every cell's notes");
         assert_eq!(
             step.pattern.marks,
             marks(&[idx(0, 0)], &[1, 2, 9], Role::Key)
@@ -1300,6 +1305,7 @@ mod tests {
         let s = step.as_ref().unwrap();
         assert_eq!(s.technique, Technique::BugPlusN);
         assert_eq!(s.pattern.cells, [idx(0, 0), idx(0, 4)]);
+        assert!(s.pattern.all_notes, "it reasons from every cell's notes");
         assert_eq!(
             s.pattern.marks,
             marks(&[idx(0, 0), idx(0, 4)], &[9], Role::Key)
@@ -1308,8 +1314,8 @@ mod tests {
         assert_eq!(
             s.why,
             "Every empty cell fits two digits, except r1c1 with 5, 6 and 9, and r1c5 with \
-             7, 8 and 9. One of the extra digits, 9 in r1c1 and 9 in r1c5, must be true, or the \
-             rest would be a BUG, with no solution or several (BUG+n). So r1c6 and r1c7 \
+             7, 8 and 9. At least one of the extra digits, 9 in r1c1 and 9 in r1c5, goes in its \
+             cell, or the rest would be a BUG, with no solution or several (BUG+n). So r1c6 and r1c7 \
              can't be 9."
         );
         assert_eq!(removals(step), [(idx(0, 5), 1 << 9), (idx(0, 6), 1 << 9)]);
@@ -1556,6 +1562,7 @@ mod tests {
         let s = step.as_ref().unwrap();
         assert_eq!(s.technique, Technique::UniqueLoop);
         assert_eq!(s.pattern.cells, SIX, "in loop order");
+        assert_eq!(s.pattern.ring, SIX, "drawn round in loop order");
         let mut want = marks(&SIX[..5], &[1, 2], Role::Other);
         want.extend(marks(&[idx(4, 0)], &[7], Role::Key));
         assert_eq!(s.pattern.marks, want);
@@ -1576,6 +1583,7 @@ mod tests {
         let step = loop_board(&EIGHT, &[(idx(3, 7), &[1, 2, 6])]).unique_loop();
         let s = step.as_ref().unwrap();
         assert_eq!(s.pattern.cells, EIGHT, "in loop order");
+        assert_eq!(s.pattern.ring, EIGHT, "drawn round in loop order");
         assert_eq!(keys(s), [(idx(3, 7), 6)]);
         assert_eq!(removals(step), [(idx(3, 7), 1 << 1 | 1 << 2)]);
     }
@@ -1596,6 +1604,7 @@ mod tests {
         .unique_loop();
         let s = step.as_ref().unwrap();
         assert_eq!(s.technique, Technique::UniqueLoop);
+        assert_eq!(s.pattern.ring, SIX, "drawn round in loop order");
         let mut want = marks(&SIX, &[1, 2], Role::Other);
         want.extend(marks(&[idx(0, 0), idx(0, 4)], &[7], Role::Key));
         assert_eq!(s.pattern.marks, want);

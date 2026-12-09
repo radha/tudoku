@@ -1294,8 +1294,16 @@ mod tests {
             while let Some(step) = grid.easiest(&ORIGINAL) {
                 for t in [Technique::XChain, Technique::XYChain, Technique::Aic] {
                     if let Some(s) = grid.find(t) {
-                        let seen =
-                            format!("{:?}{:?}{:?}{}", s.technique, s.effect, s.pattern, s.why);
+                        // The pattern as it printed before it had
+                        // `all_notes` and `ring`, which no chain sets.
+                        let p = &s.pattern;
+                        assert!(!p.all_notes && p.ring.is_empty(), "{t:?}");
+                        let pattern = format!(
+                            "Pattern {{ digit: {:?}, cells: {:?}, houses: {:?}, placed: {:?}, \
+                             marks: {:?}, links: {:?} }}",
+                            p.digit, p.cells, p.houses, p.placed, p.marks, p.links
+                        );
+                        let seen = format!("{:?}{:?}{pattern}{}", s.technique, s.effect, s.why);
                         h = fnv(seen.as_bytes(), h);
                     }
                 }
