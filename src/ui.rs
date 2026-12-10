@@ -13,7 +13,9 @@ use ratatui::{
 
 use std::time::Duration;
 
-use crate::app::{Action, App, Ask, BoardAction, MenuRow, Overlay, Scroll, TutorStage};
+use crate::app::{
+    Action, App, Ask, BoardAction, EXAMPLE_STAGES, MenuRow, Overlay, Scroll, TutorStage,
+};
 use crate::deal::Difficulty;
 use crate::game::Game;
 use crate::sudoku::{box_of, idx};
@@ -319,6 +321,12 @@ const RULE: &str = "────────────────────
 const BAR: &str = "██████████████";
 const BAR_W: usize = 14;
 const _: () = assert!(RULE.len() == 3 * BLOCK_W as usize && BAR.len() == 3 * BAR_W);
+// Terminal glyphs run ~2x taller than wide, so the grid pitch (a cell and
+// its line) is ~2x as wide as tall: square on ~2:1 fonts, give or take
+// 15% for fonts whose glyph aspect strays from that.
+const _: () = assert!(10 * (CELL_W + 1).abs_diff(2 * (CELL_H + 1)) <= 3 * (CELL_H + 1));
+// The number pad lines up with the buttons under it.
+const _: () = assert!(DIGIT_GRID_W == BTN_GRID_W);
 
 /// Your board, its row and column numbers lit at the selected cell;
 /// `labels_y` is the row for the column numbers (see `draw_labels`).
@@ -470,20 +478,21 @@ fn fit(text: &str, width: usize) -> String {
     out
 }
 
+/// A solid badge in `fill`, its text dark and bold.
+fn badge(fill: Color) -> Style {
+    Style::default()
+        .fg(BG)
+        .bg(fill)
+        .add_modifier(Modifier::BOLD)
+}
+
 /// The two header lines for a header `width` columns wide.
 fn header_lines(game: &Game, best: Option<Duration>, width: u16) -> (Line<'static>, Line<'static>) {
     let diff = game.difficulty;
     let (done, total) = game.progress();
-    let bar_w = BAR_W;
-    let filled = done * bar_w / total.max(1);
+    let filled = done * BAR_W / total.max(1);
     let top = Line::from(vec![
-        Span::styled(
-            " TUDOKU ",
-            Style::default()
-                .fg(BG)
-                .bg(ACCENT)
-                .add_modifier(Modifier::BOLD),
-        ),
+        Span::styled(" TUDOKU ", badge(ACCENT)),
         Span::raw("  "),
         Span::styled(
             format!(" {} ", diff.name()),
@@ -508,7 +517,7 @@ fn header_lines(game: &Game, best: Option<Duration>, width: u16) -> (Line<'stati
             Span::styled("N new puzzle · d change level", Style::default().fg(INK)),
         ])
     } else {
-        stats_line(game, done, total, filled, bar_w - filled)
+        stats_line(game, done, total, filled, BAR_W - filled)
     };
     // Transient messages go last, clipped visibly rather than mid-word.
     if let Some(msg) = game.message(MESSAGE_TTL) {
@@ -532,10 +541,7 @@ fn stats_line(
     // Notes mode changes what every digit key does, so when it is on it
     // reads as a solid badge rather than one more word in the line.
     let notes = if game.notes_mode {
-        Span::styled(
-            " ✎ NOTES ON ",
-            Style::default().fg(BG).bg(PEN).add_modifier(Modifier::BOLD),
-        )
+        Span::styled(" ✎ NOTES ON ", badge(PEN))
     } else {
         Span::styled("✎ notes off", Style::default().fg(MUTED))
     };
@@ -741,59 +747,20 @@ fn draw_help(frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-/// The practice search at work: what it looks for, and how to stop it.
+/// A short note in a `w`-wide popup: `line`, and under it `hint`, muted.
 /// Returns the note's frame.
-fn draw_searching(frame: &mut Frame, area: Rect, t: crate::logic::Technique) -> Rect {
-    let (r, inner) = popup(frame, area, 52, 6, "Practice");
+fn note(frame: &mut Frame, area: Rect, w: u16, title: &str, line: &str, hint: &str) -> Rect {
+    let (r, inner) = popup(frame, area, w, 6, title);
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(""),
-            Line::styled(
-                format!("Looking for a puzzle with {}...", t.name()),
-                Style::default().fg(INK),
-            ),
-            Line::styled("Esc to stop", Style::default().fg(MUTED)),
+            Line::styled(line, Style::default().fg(INK)),
+            Line::styled(hint, Style::default().fg(MUTED)),
         ])
         .alignment(Alignment::Center),
         inner,
     );
     r
-}
-
-/// The practice search stopped without a puzzle (its workers failed).
-fn draw_search_failed(frame: &mut Frame, area: Rect, t: crate::logic::Technique) {
-    let (_, inner) = popup(frame, area, 52, 6, "Practice");
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::from(""),
-            Line::styled(
-                format!("Couldn't find a puzzle with {}:", t.name()),
-                Style::default().fg(INK),
-            ),
-            Line::styled(
-                "something went wrong. Esc to close",
-                Style::default().fg(MUTED),
-            ),
-        ])
-        .alignment(Alignment::Center),
-        inner,
-    );
-}
-
-fn draw_paused(frame: &mut Frame, area: Rect) {
-    let (_, inner) = popup(frame, area, 41, 6, "Paused");
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::from(""),
-            Line::styled("board hidden, timer stopped", Style::default().fg(INK)),
-            Line::styled(
-                "press p or click anywhere to resume",
-                Style::default().fg(MUTED),
-            ),
-        ])
-        .alignment(Alignment::Center),
-        inner,
-    );
 }
 
 /// Two buttons side by side along the bottom of popup `r`; returns where
@@ -874,13 +841,16 @@ fn draw_won(frame: &mut Frame, area: Rect, game: &Game, app: &App) -> (Rect, Rec
 
 /// "Are you sure?" Returns the popup's frame and its yes and no buttons.
 fn draw_confirm(frame: &mut Frame, area: Rect, app: &App, ask: Ask) -> (Rect, Rect, Rect) {
+    let lost = || {
+        app.at_stake().map_or_else(String::new, |g| {
+            format!("Your {} game so far will be lost.", g.difficulty.name())
+        })
+    };
     let (title, question, cost) = match ask {
         Ask::NewGame(level) => (
             "New puzzle?",
             format!("Deal a fresh {} puzzle?", level.name()),
-            app.at_stake().map_or_else(String::new, |g| {
-                format!("Your {} game so far will be lost.", g.difficulty.name())
-            }),
+            lost(),
         ),
         Ask::Restart => (
             "Start over?",
@@ -890,9 +860,7 @@ fn draw_confirm(frame: &mut Frame, area: Rect, app: &App, ask: Ask) -> (Rect, Re
         Ask::Practise(t) => (
             "New puzzle?",
             format!("Deal a puzzle with {}?", t.name()),
-            app.at_stake().map_or_else(String::new, |g| {
-                format!("Your {} game so far will be lost.", g.difficulty.name())
-            }),
+            lost(),
         ),
     };
     let (r, inner) = popup(frame, area, 44, 10, title);
@@ -974,7 +942,11 @@ fn draw_overlay(frame: &mut Frame, area: Rect, app: &App, overlay: Overlay, hits
     push_hit(hits, area, Some(Action::Close));
     match overlay {
         Overlay::Help => draw_help(frame, area),
-        Overlay::Paused => draw_paused(frame, area),
+        Overlay::Paused => {
+            let line = "board hidden, timer stopped";
+            let hint = "press p or click anywhere to resume";
+            note(frame, area, 41, "Paused", line, hint);
+        }
         Overlay::Levels { cursor } => {
             let levels = Difficulty::ALL.map(MenuRow::Level);
             let footer = " Enter start   Esc cancel";
@@ -1004,12 +976,19 @@ fn draw_overlay(frame: &mut Frame, area: Rect, app: &App, overlay: Overlay, hits
         }
         Overlay::Stats => draw_stats(frame, area, app),
         Overlay::Searching(t) => {
-            // Only Esc stops a search, as the note says, or a click
+            // The practice search at work: what it looks for, and how to
+            // stop it. Only Esc stops it, as the note says, or a click
             // outside it: a click on the note does nothing.
-            let r = draw_searching(frame, area, t);
+            let line = format!("Looking for a puzzle with {}...", t.name());
+            let r = note(frame, area, 52, "Practice", &line, "Esc to stop");
             push_hit(hits, r, None);
         }
-        Overlay::SearchFailed(t) => draw_search_failed(frame, area, t),
+        Overlay::SearchFailed(t) => {
+            // The search stopped without a puzzle: its workers failed.
+            let line = format!("Couldn't find a puzzle with {}:", t.name());
+            let hint = "something went wrong. Esc to close";
+            note(frame, area, 52, "Practice", &line, hint);
+        }
     }
 }
 
@@ -1205,7 +1184,7 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
             cands: grid.cands(),
             selected: Some(game.selected),
             step,
-            stage: 2,
+            stage: EXAMPLE_STAGES - 1,
             frame: GRID_BOX,
         };
         tutor::draw_focus_board(frame, ox, oy, labels_y, &view);
@@ -1465,20 +1444,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn cells_render_square_on_typical_fonts() {
-        // Terminal glyph cells run ~2x taller than wide, so the grid pitch
-        // (a cell plus its line) should be ~2x as wide as it is tall.
-        // Tolerate ±15% for fonts whose glyph aspect strays from 2:1.
-        let ratio = f32::from(CELL_W + 1) / f32::from(CELL_H + 1);
-        assert!(
-            (ratio - 2.0).abs() <= 0.3,
-            "cell pitch {}x{} is not square on ~2:1 fonts",
-            CELL_W + 1,
-            CELL_H + 1
-        );
     }
 
     #[test]
@@ -1826,11 +1791,6 @@ mod tests {
                 assert!(row.contains("best 09:13"), "{menu}: {row}");
             }
         }
-    }
-
-    #[test]
-    fn number_pad_lines_up_with_the_buttons() {
-        assert_eq!(DIGIT_GRID_W, BTN_GRID_W);
     }
 
     #[test]

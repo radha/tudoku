@@ -10,9 +10,9 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use super::tutor::{explain_header, heading};
+use super::tutor::{heading, stage_line};
 use super::{
-    ACCENT, BG, BRIGHT, GREEN, Hit, INK, LINE, MUTED, SEL_BG, board_origin, draw_explain,
+    ACCENT, BRIGHT, GREEN, Hit, INK, LINE, MUTED, SEL_BG, badge, board_origin, draw_explain,
     layout_top, popup, push_hit,
 };
 use crate::app::Action;
@@ -59,7 +59,7 @@ pub(super) fn draw_library(
                     Technique::ALL.len()
                 );
                 let top = badges(Span::styled(rest, Style::default().fg(MUTED)));
-                let header = (top, explain_header(at, stage).1);
+                let header = (top, stage_line(at, stage));
                 draw_explain(frame, area, header, ex, (stage, scroll), true, hits);
             }
             None => draw_map(frame, area, at, covered, hits),
@@ -70,12 +70,6 @@ pub(super) fn draw_library(
 
 /// The header's first line: the TUDOKU and LIBRARY badges, then `rest`.
 fn badges(rest: Span<'static>) -> Line<'static> {
-    let badge = |fill| {
-        Style::default()
-            .fg(BG)
-            .bg(fill)
-            .add_modifier(Modifier::BOLD)
-    };
     Line::from(vec![
         Span::styled(" TUDOKU ", badge(ACCENT)),
         Span::raw("  "),

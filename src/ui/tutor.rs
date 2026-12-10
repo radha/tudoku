@@ -16,9 +16,9 @@ use ratatui::{
 };
 
 use super::{
-    ACCENT, BAND_BG, BG, BOARD_H, BRIGHT, CELL_H, CELL_W, DIGIT_GRID_H, DIM, ERR_BG, GREEN, Hit,
-    INK, MUTED, NOTE, NOTE_SEL, PANEL_GROUP_GAP, PANEL_W, PAT_BG, RED, SEL_BG, SURFACE, VIOLET,
-    WIDE_DIGITS, cell_screen, draw_grid, draw_labels, popup_block, push_hit, slot,
+    ACCENT, BAND_BG, BOARD_H, BRIGHT, CELL_H, CELL_W, DIGIT_GRID_H, DIM, ERR_BG, GREEN, Hit, INK,
+    MUTED, NOTE, NOTE_SEL, PANEL_GROUP_GAP, PANEL_W, PAT_BG, RED, SEL_BG, SURFACE, VIOLET,
+    WIDE_DIGITS, badge, cell_screen, draw_grid, draw_labels, popup_block, push_hit, slot,
 };
 use crate::app::{Action, EXAMPLE_STAGES, Scroll, Tutor, TutorStage};
 use crate::logic::{Effect, Link, LinkKind, Role, Step, Technique};
@@ -106,12 +106,17 @@ pub(super) struct Key {
     pub back: Option<Action>,
 }
 
-const BACK: Key = Key {
-    key: "Esc",
-    what: "back to solving",
-    action: Action::CloseTutor,
-    back: None,
-};
+/// A key whose whole line does one thing.
+const fn key(key: &'static str, what: &'static str, action: Action) -> Key {
+    Key {
+        key,
+        what,
+        action,
+        back: None,
+    }
+}
+
+const BACK: Key = key("Esc", "back to solving", Action::CloseTutor);
 
 /// Stepping through a worked example.
 const STEP: Key = Key {
@@ -130,16 +135,8 @@ const SCROLL: Key = Key {
 };
 
 /// The keys beside the tutor's worked example, and under it.
-pub(super) const EXPLAIN_KEYS: [Key; 3] = [
-    STEP,
-    Key {
-        key: "t",
-        what: "show me in my game",
-        action: Action::Tutor,
-        back: None,
-    },
-    BACK,
-];
+pub(super) const EXPLAIN_KEYS: [Key; 3] =
+    [STEP, key("t", "show me in my game", Action::Tutor), BACK];
 
 /// The keys beside a worked example in the library, and under it.
 pub(super) const LIBRARY_KEYS: [Key; 4] = [
@@ -150,18 +147,8 @@ pub(super) const LIBRARY_KEYS: [Key; 4] = [
         action: Action::LibraryTurn(1),
         back: Some(Action::LibraryTurn(-1)),
     },
-    Key {
-        key: "d",
-        what: "practise it",
-        action: Action::Practise,
-        back: None,
-    },
-    Key {
-        key: "Esc",
-        what: "back to the list",
-        action: Action::LibraryBack,
-        back: None,
-    },
+    key("d", "practise it", Action::Practise),
+    key("Esc", "back to the list", Action::LibraryBack),
 ];
 
 /// The key lines beside the tutor's lesson, but for the scroll keys.
@@ -221,12 +208,7 @@ pub(crate) fn show_me_view(tutor: &Tutor) -> Option<ShowMeView> {
 
 /// The keys under a step the tutor shows, but for the scroll keys.
 fn step_keys(tutor: &Tutor) -> Vec<Key> {
-    let apply = Key {
-        key: "a",
-        what: "do it for me",
-        action: Action::TutorApply,
-        back: None,
-    };
+    let apply = key("a", "do it for me", Action::TutorApply);
     if tutor.can_apply() {
         vec![apply, BACK]
     } else {
@@ -305,18 +287,8 @@ pub(super) fn draw_pane(
             lines.push(Line::from(""));
             para(&mut lines, words::TRY_FIRST_COST, muted);
             vec![
-                Key {
-                    key: "t",
-                    what: "name a strategy",
-                    action: Action::Tutor,
-                    back: None,
-                },
-                Key {
-                    key: "Esc",
-                    what: "I'll keep at it",
-                    action: Action::CloseTutor,
-                    back: None,
-                },
+                key("t", "name a strategy", Action::Tutor),
+                key("Esc", "I'll keep at it", Action::CloseTutor),
             ]
         }
         (Advice::Step(step), TutorStage::Nudge) => {
@@ -327,18 +299,8 @@ pub(super) fn draw_pane(
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
             );
             vec![
-                Key {
-                    key: "t",
-                    what: "what's that?",
-                    action: Action::Tutor,
-                    back: None,
-                },
-                Key {
-                    key: "Esc",
-                    what: "I'll find it",
-                    action: Action::CloseTutor,
-                    back: None,
-                },
+                key("t", "what's that?", Action::Tutor),
+                key("Esc", "I'll find it", Action::CloseTutor),
             ]
         }
         (Advice::Step(_), TutorStage::Explain { .. } | TutorStage::ShowMe) => {
@@ -354,13 +316,7 @@ pub(super) fn draw_pane(
         }
         (Advice::Stuck, _) => {
             para(&mut lines, words::STUCK, ink);
-            let place = Key {
-                key: "a",
-                what: "place one digit",
-                action: Action::TutorApply,
-                back: None,
-            };
-            vec![place, BACK]
+            vec![key("a", "place one digit", Action::TutorApply), BACK]
         }
     };
     lines.push(Line::from(""));
@@ -618,7 +574,6 @@ pub(super) fn draw_lesson(
 fn legend(lines: &mut Vec<Line<'static>>, lesson: &Lesson, step: &Step) {
     let muted = Style::default().fg(MUTED);
     let bold = Modifier::BOLD;
-    let chip = |fill| Style::default().fg(BG).bg(fill).add_modifier(bold);
     for entry in words::legend(lesson, step) {
         let digits = spaced(entry.digits);
         match entry.kind {
@@ -628,7 +583,7 @@ fn legend(lines: &mut Vec<Line<'static>>, lesson: &Lesson, step: &Step) {
                 } else {
                     VIOLET
                 };
-                let c = vec![Span::styled(format!(" {digits} "), chip(fill))];
+                let c = vec![Span::styled(format!(" {digits} "), badge(fill))];
                 chip_line(lines, c, entry.label);
             }
             LegendKind::RulesOut => lines.push(Line::from(vec![
@@ -639,7 +594,7 @@ fn legend(lines: &mut Vec<Line<'static>>, lesson: &Lesson, step: &Step) {
                 Span::styled(format!(" {}", entry.label), muted),
             ])),
             LegendKind::Placed => lines.push(Line::from(vec![
-                Span::styled(format!(" {digits} "), chip(GREEN)),
+                Span::styled(format!(" {digits} "), badge(GREEN)),
                 Span::styled(format!(" {}", entry.label), muted),
             ])),
             LegendKind::Removed => {
@@ -682,37 +637,35 @@ fn chip_line(lines: &mut Vec<Line<'static>>, mut chip: Vec<Span<'static>>, name:
 /// it settles.
 const STAGE_NAMES: [&str; EXAMPLE_STAGES as usize] = ["the setup", "the logic", "the result"];
 
-/// The header over a worked example: an EXAMPLE badge, so the sample
-/// board never reads as your game, and which stage the example is at.
+/// The header over the tutor's worked example: an EXAMPLE badge, so the
+/// sample board never reads as your game, over the stage line.
 pub(super) fn explain_header(t: Technique, stage: u8) -> (Line<'static>, Line<'static>) {
-    let name = heading(t);
-    let badge = |fill| {
-        Style::default()
-            .fg(BG)
-            .bg(fill)
-            .add_modifier(Modifier::BOLD)
-    };
-    let muted = Style::default().fg(MUTED);
     let top = Line::from(vec![
         Span::styled(" TUDOKU ", badge(ACCENT)),
         Span::raw("  "),
         Span::styled(" EXAMPLE ", badge(VIOLET)),
-        Span::styled(format!("  {name}, on a sample board, not your game"), muted),
-    ]);
-    let bottom = Line::from(vec![
         Span::styled(
-            name,
+            format!("  {}, on a sample board, not your game", heading(t)),
+            Style::default().fg(MUTED),
+        ),
+    ]);
+    (top, stage_line(t, stage))
+}
+
+/// The header's second line over a worked example, in the tutor or the
+/// library: the strategy, and which stage the example is at.
+pub(super) fn stage_line(t: Technique, stage: u8) -> Line<'static> {
+    let stage = STAGE_NAMES[usize::from(stage).min(STAGE_NAMES.len() - 1)];
+    Line::from(vec![
+        Span::styled(
+            heading(t),
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            format!(
-                "  ·  {}   ← → steps through it",
-                STAGE_NAMES[usize::from(stage).min(STAGE_NAMES.len() - 1)]
-            ),
-            muted,
+            format!("  ·  {stage}   ← → steps through it"),
+            Style::default().fg(MUTED),
         ),
-    ]);
-    (top, bottom)
+    ])
 }
 
 /// What the step does, by cell name.
@@ -890,12 +843,7 @@ pub(super) fn draw_focus_board(
                     Role::Key => ACCENT,
                     Role::Other => VIOLET,
                 };
-                chip(
-                    x,
-                    y,
-                    m.digit,
-                    Style::default().fg(BG).bg(fill).add_modifier(bold),
-                );
+                chip(x, y, m.digit, badge(fill));
             }
             if struck {
                 for d in 1..=9u8 {
@@ -907,12 +855,7 @@ pub(super) fn draw_focus_board(
                 if let Effect::Place { cell, digit } = effect
                     && *cell == i
                 {
-                    chip(
-                        x,
-                        y,
-                        *digit,
-                        Style::default().fg(BG).bg(GREEN).add_modifier(bold),
-                    );
+                    chip(x, y, *digit, badge(GREEN));
                 }
             }
         }
@@ -1226,7 +1169,7 @@ pub(crate) mod tests {
     use crate::store::Store;
     use crate::sudoku::{dig, full_solution, idx, parse_board, solve_one, test_board};
     use crate::ui::tests::{W, draw, text};
-    use crate::ui::{BOARD_W, MIN_H, MIN_W, PANEL_GAP, board_origin, hit_at};
+    use crate::ui::{BG, BOARD_W, MIN_H, MIN_W, PANEL_GAP, board_origin, hit_at};
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
