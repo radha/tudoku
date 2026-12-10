@@ -302,7 +302,10 @@ fn event_loop(
         // A practice search runs beside the loop: started, replaced or
         // stopped (dropping it stops and joins its workers) to match the
         // app, and looked at on every pass.
-        match search_change(app.practising, search.as_ref().map(deal::Search::technique)) {
+        match search_change(
+            app.practising(),
+            search.as_ref().map(deal::Search::technique),
+        ) {
             SearchChange::Start(t) => search = Some(deal::Search::start(t)),
             SearchChange::Stop => search = None,
             SearchChange::Keep => {}
@@ -448,7 +451,7 @@ fn header_hidden(app: &App, g: &Game) -> bool {
 /// [`MAX_WAIT`].
 fn next_wake(app: &App) -> Duration {
     let mut wait = MAX_WAIT;
-    if app.practising.is_some() {
+    if app.practising().is_some() {
         wait = SEARCH_POLL;
     }
     // Nothing time-dependent is drawn behind the example screen, so the 1 s
@@ -601,7 +604,8 @@ mod tests {
     fn next_wake_polls_while_searching() {
         let mut app = App::new(Store::none());
         assert_eq!(next_wake(&app), MAX_WAIT);
-        app.practising = Some(Technique::XWing);
+        app.overlays
+            .push(crate::app::Overlay::Searching(Technique::XWing));
         assert!(next_wake(&app) <= SEARCH_POLL);
     }
 }

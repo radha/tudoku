@@ -1028,13 +1028,13 @@ fn draw_title(frame: &mut Frame, area: Rect, app: &App, hits: &mut Vec<Hit>) {
         Line::from(""),
         Line::styled(prompt, Style::default().fg(INK)),
     ];
-    let menu = centered_rect(area, MENU_TEXT_W as u16 + 4, menu_height(&rows));
+    let menu = centered_rect(area, MENU_TEXT_W as u16 + 4, menu_height(rows));
     let tr = Rect::new(area.x, menu.y.saturating_sub(6), area.width, 5);
     frame.render_widget(Paragraph::new(title).alignment(Alignment::Center), tr);
     // Under a popup (help) the menu would only peek out around it.
     if app.overlays.is_empty() {
         let footer = " Enter start   ? help   q quit";
-        draw_levels_menu(frame, area, app, &rows, app.menu_cursor, footer, hits);
+        draw_levels_menu(frame, area, app, rows, app.menu_cursor, footer, hits);
     }
 }
 

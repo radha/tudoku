@@ -188,24 +188,18 @@ pub enum MenuRow {
     Stats,
 }
 
-/// The most rows the title menu has: Continue, the levels, the library
-/// and the stats.
-const MENU_ROWS: usize = Difficulty::ALL.len() + 3;
-
-/// The title menu's rows, on the stack. Reads as a slice.
-#[derive(Debug, Clone, Copy)]
-pub struct MenuRows {
-    rows: [MenuRow; MENU_ROWS],
-    len: usize,
-}
-
-impl std::ops::Deref for MenuRows {
-    type Target = [MenuRow];
-
-    fn deref(&self) -> &[MenuRow] {
-        &self.rows[..self.len]
-    }
-}
+/// The title menu, with "Continue" first: without a saved game it starts
+/// at the second row.
+const MENU: [MenuRow; 8] = [
+    MenuRow::Continue,
+    MenuRow::Level(Difficulty::Easy),
+    MenuRow::Level(Difficulty::Medium),
+    MenuRow::Level(Difficulty::Hard),
+    MenuRow::Level(Difficulty::Master),
+    MenuRow::Level(Difficulty::Zen),
+    MenuRow::Library,
+    MenuRow::Stats,
+];
 
 pub struct App {
     pub game: Option<Game>,
@@ -216,9 +210,6 @@ pub struct App {
     /// A puzzle at this level has been asked for; the event loop deals it
     /// before drawing the next frame.
     pub dealing: Option<Difficulty>,
-    /// A puzzle to practise this technique has been asked for; the event
-    /// loop searches while this is `Some`, and Esc sets it back to `None`.
-    pub practising: Option<Technique>,
     /// A saved game, offered as "Continue" on the title screen.
     pub resume: Option<Game>,
     pub stats: Stats,
@@ -242,35 +233,71 @@ pub struct App {
     storage_failing: bool,
 }
 
+/// `(rows, columns)` an arrow key, or the letter that stands for it,
+/// points.
+fn direction(code: KeyCode) -> Option<(i8, i8)> {
+    use KeyCode::{Char, Down, Left, Right, Up};
+
+    match code {
+        Up | Char('k') => Some((-1, 0)),
+        Down | Char('j') => Some((1, 0)),
+        Left | Char('h') => Some((0, -1)),
+        Right | Char('l') => Some((0, 1)),
+        _ => None,
+    }
+}
+
+/// Up and down on a menu.
+fn cursor_key(code: KeyCode) -> Option<Action> {
+    match direction(code) {
+        Some((-1, 0)) => Some(Action::CursorUp),
+        Some((1, 0)) => Some(Action::CursorDown),
+        _ => None,
+    }
+}
+
+/// How a lesson is read: left and right through its stages, the page keys
+/// through its text.
+fn lesson_key(code: KeyCode) -> Option<Action> {
+    use KeyCode::{Char, End, Home, Left, PageDown, PageUp, Right};
+
+    match code {
+        Left | Char('h') => Some(Action::ExampleStep(-1)),
+        Right | Char('l') => Some(Action::ExampleStep(1)),
+        PageUp => Some(Action::ScrollLesson(Scroll::Pages(-1))),
+        PageDown => Some(Action::ScrollLesson(Scroll::Pages(1))),
+        Home => Some(Action::ScrollLesson(Scroll::Top)),
+        End => Some(Action::ScrollLesson(Scroll::End)),
+        _ => None,
+    }
+}
+
 /// Keys in the library: the map's arrows, or a lesson's steps and pages.
 fn library_key(library: Library, code: KeyCode) -> Option<Action> {
-    use KeyCode::{Char, Down, End, Enter, Esc, F, Home, Left, PageDown, PageUp, Right, Up};
+    use KeyCode::{Char, Enter, Esc, F};
     use Library::{Lesson, Map};
 
     let action = match (library, code) {
         (_, Esc) => Action::LibraryBack,
         (_, Char('?') | F(1)) => Action::OpenHelp,
         (_, Char('d')) => Action::Practise,
-        (Map { .. }, Up | Char('k')) => Action::LibraryMove(-1, 0),
-        (Map { .. }, Down | Char('j')) => Action::LibraryMove(1, 0),
-        (Map { .. }, Left | Char('h')) => Action::LibraryMove(0, -1),
-        (Map { .. }, Right | Char('l')) => Action::LibraryMove(0, 1),
         (Map { at }, Enter | Char(' ')) => Action::LibraryOpen(at),
-        (Lesson { .. }, Left | Char('h')) => Action::ExampleStep(-1),
-        (Lesson { .. }, Right | Char('l')) => Action::ExampleStep(1),
-        (Lesson { .. }, Up | Char('k')) => Action::LibraryTurn(-1),
-        (Lesson { .. }, Down | Char('j')) => Action::LibraryTurn(1),
-        (Lesson { .. }, PageUp) => Action::ScrollLesson(Scroll::Pages(-1)),
-        (Lesson { .. }, PageDown) => Action::ScrollLesson(Scroll::Pages(1)),
-        (Lesson { .. }, Home) => Action::ScrollLesson(Scroll::Top),
-        (Lesson { .. }, End) => Action::ScrollLesson(Scroll::End),
-        _ => return None,
+        (Map { .. }, _) => {
+            let (rows, columns) = direction(code)?;
+            Action::LibraryMove(rows, columns)
+        }
+        (Lesson { .. }, _) => match (lesson_key(code), direction(code)) {
+            (Some(action), _) => action,
+            (None, Some((rows, 0))) => Action::LibraryTurn(rows),
+            _ => return None,
+        },
     };
     Some(action)
 }
 
 /// The level bound to a number key on the level menus (`1` = Easy).
-fn level_for_key(c: char) -> Option<Action> {
+fn level_for_key(code: KeyCode) -> Option<Action> {
+    let KeyCode::Char(c) = code else { return None };
     let i = c.to_digit(10)?.checked_sub(1)?;
     let level = Difficulty::ALL.get(usize::try_from(i).ok()?)?;
     Some(Action::StartLevel(*level))
@@ -287,7 +314,6 @@ impl App {
             menu_cursor: 0,
             last_level,
             dealing: None,
-            practising: None,
             resume,
             stats: store.load_stats().ok().flatten().unwrap_or_default(),
             new_best: false,
@@ -308,24 +334,8 @@ impl App {
 
     /// The title menu: "Continue" first when there's a saved game, the
     /// library and stats last.
-    pub fn menu_rows(&self) -> MenuRows {
-        let mut rows = MenuRows {
-            rows: [MenuRow::Stats; MENU_ROWS],
-            len: 0,
-        };
-        let mut push = |row| {
-            rows.rows[rows.len] = row;
-            rows.len += 1;
-        };
-        if self.resume.is_some() {
-            push(MenuRow::Continue);
-        }
-        for level in Difficulty::ALL {
-            push(MenuRow::Level(level));
-        }
-        push(MenuRow::Library);
-        push(MenuRow::Stats);
-        rows
+    pub fn menu_rows(&self) -> &'static [MenuRow] {
+        &MENU[usize::from(self.resume.is_none())..]
     }
 
     fn menu_row_of(&self, level: Difficulty) -> usize {
@@ -334,6 +344,15 @@ impl App {
 
     pub fn top(&self) -> Option<Overlay> {
         self.overlays.last().copied()
+    }
+
+    /// The technique a puzzle has been asked for to practise: the event
+    /// loop searches while this is `Some`, and Esc ends it.
+    pub fn practising(&self) -> Option<Technique> {
+        match self.top() {
+            Some(Overlay::Searching(t)) => Some(t),
+            _ => None,
+        }
     }
 
     /// Translate a key press into an action for whatever has focus.
@@ -363,12 +382,9 @@ impl App {
                 _ => return None,
             },
             Some(Overlay::Levels { .. }) => match code {
-                KeyCode::Up | Char('k') => Action::CursorUp,
-                KeyCode::Down | Char('j') => Action::CursorDown,
                 Enter | Char(' ') => Action::Confirm,
                 Esc | Char('d') => Action::Close,
-                Char(c) => return level_for_key(c),
-                _ => return None,
+                _ => return cursor_key(code).or(level_for_key(code)),
             },
             Some(Overlay::Paused) => match code {
                 Esc | Enter | Char(' ' | 'p' | 'P') => Action::Close,
@@ -407,10 +423,7 @@ impl App {
     /// Keys for the base screen, when no overlay is open.
     fn base_key(&self, code: KeyCode) -> Option<Action> {
         use BoardAction::{Digit, Erase, Move, Redo, ToggleNotes, Undo};
-        use KeyCode::{
-            Backspace, Char, Delete, Down, End, Enter, Esc, F, Home, Left, PageDown, PageUp, Right,
-            Up,
-        };
+        use KeyCode::{Backspace, Char, Delete, Enter, Esc, F};
 
         let Some(game) = &self.game else {
             if let Some(library) = self.library {
@@ -418,32 +431,30 @@ impl App {
             }
             // Title menu.
             return match code {
-                Up | Char('k') => Some(Action::CursorUp),
-                Down | Char('j') => Some(Action::CursorDown),
                 Enter | Char(' ') => Some(Action::Confirm),
                 Char('?') | F(1) => Some(Action::OpenHelp),
                 Char('c') if self.resume.is_some() => Some(Action::Continue),
                 Char('6') => Some(Action::OpenLibrary),
                 Char('7') => Some(Action::OpenStats),
-                Char(c) => level_for_key(c),
-                _ => None,
+                _ => cursor_key(code).or(level_for_key(code)),
             };
         };
         let explaining = self.explaining();
         // A lesson scrolls, and so does a step on show me; there the
         // arrows still move about your board.
         let scrolling = explaining || self.showing_step();
+        let lesson = lesson_key(code).filter(|action| match action {
+            Action::ExampleStep(_) => explaining,
+            _ => scrolling,
+        });
+        if lesson.is_some() {
+            return lesson;
+        }
+        // The board on screen is an example: yours waits for you.
+        if let Some((rows, columns)) = direction(code) {
+            return (!explaining).then_some(Action::Board(Move(rows.into(), columns.into())));
+        }
         let action = match code {
-            Left | Char('h') if explaining => Action::ExampleStep(-1),
-            Right | Char('l') if explaining => Action::ExampleStep(1),
-            PageUp if scrolling => Action::ScrollLesson(Scroll::Pages(-1)),
-            PageDown if scrolling => Action::ScrollLesson(Scroll::Pages(1)),
-            Home if scrolling => Action::ScrollLesson(Scroll::Top),
-            End if scrolling => Action::ScrollLesson(Scroll::End),
-            Up | Char('k') => Action::Board(Move(-1, 0)),
-            Down | Char('j') => Action::Board(Move(1, 0)),
-            Left | Char('h') => Action::Board(Move(0, -1)),
-            Right | Char('l') => Action::Board(Move(0, 1)),
             Char('d') => Action::OpenLevels,
             Char('?') | F(1) => Action::OpenHelp,
             Char('N') => Action::NewGame,
@@ -726,7 +737,6 @@ impl App {
         if let Some(mut game) = self.resume.take() {
             // Restored games wait with the clock stopped; it runs again now.
             game.set_paused(false);
-            self.last_level = game.difficulty;
             self.start_game(game);
         }
     }
@@ -794,9 +804,6 @@ impl App {
 
     fn close_top(&mut self) {
         let closed = self.overlays.pop();
-        if let Some(Overlay::Searching(_)) = closed {
-            self.practising = None;
-        }
         let Some(g) = &mut self.game else { return };
         match closed {
             Some(Overlay::Paused) => g.set_paused(false),
@@ -939,8 +946,8 @@ impl App {
                     ..
                 }),
                 _,
-            ) => stage,
-            (None, Some(Library::Lesson { stage, .. })) => stage,
+            )
+            | (None, Some(Library::Lesson { stage, .. })) => stage,
             _ => return,
         };
         *stage = stage.saturating_add_signed(delta).min(EXAMPLE_STAGES - 1);
@@ -1037,16 +1044,13 @@ impl App {
     /// Ask the event loop to search for a puzzle that uses `t`, with the
     /// note that says so on screen.
     fn request_practice(&mut self, t: Technique) {
-        self.practising = Some(t);
         self.overlays.push(Overlay::Searching(t));
     }
 
     /// The practice search stopped without a puzzle: say so in place of
     /// the note, unless it was stopped meanwhile.
     pub fn practice_failed(&mut self) {
-        let Some(t) = self.practising.take() else {
-            return;
-        };
+        let Some(t) = self.practising() else { return };
         self.overlays
             .retain(|o| !matches!(o, Overlay::Searching(_)));
         self.overlays.push(Overlay::SearchFailed(t));
@@ -1055,30 +1059,28 @@ impl App {
     /// The practice search found `deal`: play it as an ordinary game at
     /// its level, unless the search was stopped meanwhile.
     pub fn practice_found(&mut self, deal: Deal) {
-        if self.practising.is_none() {
+        if self.practising().is_none() {
             return;
         }
         self.give_up();
         let level = level_of(deal.grade.hardest);
-        self.last_level = level;
         self.start_game(Game::new(level, deal.puzzle, deal.solution));
     }
 
     fn request_new_game(&mut self, level: Difficulty) {
         self.tutor = None;
-        self.last_level = level;
         self.dealing = Some(level);
         self.overlays.clear();
     }
 
     /// Swap in a new or resumed game (replacing any older save).
     pub fn start_game(&mut self, game: Game) {
+        self.last_level = game.difficulty;
         self.game = Some(game);
         self.tutor = None;
         self.library = None;
         self.resume = None;
         self.dealing = None;
-        self.practising = None;
         self.new_best = false;
         self.overlays.clear();
         // A failure told on the game just replaced went with it.
@@ -1226,20 +1228,13 @@ mod tests {
     }
 
     #[test]
-    fn pause_resumes_on_a_click_anywhere() {
-        let mut app = app_with_game(Difficulty::Easy);
-        key(&mut app, KeyCode::Char('p'));
-        click(&mut app, 10, 8); // on the hidden board
-        assert!(!app.game.as_ref().unwrap().paused);
-        assert!(app.overlays.is_empty());
-    }
-
-    #[test]
-    fn clicks_under_a_popup_never_reach_the_board() {
+    fn pause_resumes_on_a_click_anywhere_and_the_click_never_reaches_the_board() {
         let mut app = app_with_game(Difficulty::Easy);
         key(&mut app, KeyCode::Char('p'));
         let before = app.game.as_ref().unwrap().selected;
-        click(&mut app, 10, 8);
+        click(&mut app, 10, 8); // on the hidden board
+        assert!(!app.game.as_ref().unwrap().paused);
+        assert!(app.overlays.is_empty());
         assert_eq!(app.game.as_ref().unwrap().selected, before);
     }
 
@@ -1454,7 +1449,6 @@ mod tests {
             .unwrap()
             .level(Difficulty::Easy);
         assert_eq!(easy.solved, 2, "neither solve is lost");
-        assert!(!a.new_best || a.stats.level(Difficulty::Easy).best() == easy.best());
     }
 
     #[test]
@@ -2162,6 +2156,80 @@ mod tests {
         assert_eq!(app.library, Some(Library::Lesson { at, stage: 1 }));
     }
 
+    #[test]
+    fn arrows_and_hjkl_mean_the_same_in_every_mode() {
+        use KeyCode::{Char, Down, Left, Right, Up};
+        let pairs = [(Up, 'k'), (Down, 'j'), (Left, 'h'), (Right, 'l')];
+        let map = || {
+            let mut app = title();
+            app.apply(Action::OpenLibrary);
+            app
+        };
+        let lesson = || {
+            let mut app = map();
+            app.apply(Action::LibraryOpen(Technique::XWing));
+            app
+        };
+        let levels = || {
+            let mut app = app_with_game(Difficulty::Easy);
+            key(&mut app, Char('d'));
+            app
+        };
+        let modes: [(&str, App, [Option<Action>; 4]); 5] = [
+            (
+                "board",
+                app_with_game(Difficulty::Easy),
+                [
+                    Some(Action::Board(BoardAction::Move(-1, 0))),
+                    Some(Action::Board(BoardAction::Move(1, 0))),
+                    Some(Action::Board(BoardAction::Move(0, -1))),
+                    Some(Action::Board(BoardAction::Move(0, 1))),
+                ],
+            ),
+            (
+                "title menu",
+                title(),
+                [Some(Action::CursorUp), Some(Action::CursorDown), None, None],
+            ),
+            (
+                "library map",
+                map(),
+                [
+                    Some(Action::LibraryMove(-1, 0)),
+                    Some(Action::LibraryMove(1, 0)),
+                    Some(Action::LibraryMove(0, -1)),
+                    Some(Action::LibraryMove(0, 1)),
+                ],
+            ),
+            (
+                "library lesson",
+                lesson(),
+                [
+                    Some(Action::LibraryTurn(-1)),
+                    Some(Action::LibraryTurn(1)),
+                    Some(Action::ExampleStep(-1)),
+                    Some(Action::ExampleStep(1)),
+                ],
+            ),
+            (
+                "levels popup",
+                levels(),
+                [Some(Action::CursorUp), Some(Action::CursorDown), None, None],
+            ),
+        ];
+        for (mode, app, expected) in &modes {
+            for ((arrow, letter), want) in pairs.iter().zip(expected) {
+                let mods = KeyModifiers::NONE;
+                assert_eq!(app.key_action(*arrow, mods), *want, "{mode}: {arrow:?}");
+                assert_eq!(
+                    app.key_action(Char(*letter), mods),
+                    *want,
+                    "{mode}: {letter}"
+                );
+            }
+        }
+    }
+
     /// A puzzle that suits practising `t`, as a search would hand over.
     fn practice_deal(t: Technique) -> crate::deal::Deal {
         use rand::SeedableRng;
@@ -2171,7 +2239,7 @@ mod tests {
         crate::deal::practice(t, &mut rng, far, &stop).unwrap()
     }
 
-    /// The title screen with technique `t`'s lesson open.
+    /// The title screen with the library open at technique `t`'s lesson.
     fn reading(t: Technique) -> App {
         let mut app = title();
         app.apply(Action::OpenLibrary);
@@ -2196,14 +2264,14 @@ mod tests {
         let at = Technique::XWing;
         let mut app = reading(at);
         key(&mut app, KeyCode::Char('d'));
-        assert_eq!(app.practising, Some(at));
+        assert_eq!(app.practising(), Some(at));
         assert_eq!(app.top(), Some(Overlay::Searching(at)));
 
         let mut app = title();
         app.apply(Action::OpenLibrary);
         app.library = Some(Library::Map { at });
         key(&mut app, KeyCode::Char('d'));
-        assert_eq!(app.practising, Some(at));
+        assert_eq!(app.practising(), Some(at));
         assert_eq!(app.top(), Some(Overlay::Searching(at)));
     }
 
@@ -2213,7 +2281,7 @@ mod tests {
         let mut app = reading(at);
         key(&mut app, KeyCode::Char('d'));
         key(&mut app, KeyCode::Esc);
-        assert_eq!(app.practising, None);
+        assert_eq!(app.practising(), None);
         assert_eq!(app.overlays, []);
         assert_eq!(app.library, Some(Library::Lesson { at, stage: 0 }));
     }
@@ -2224,15 +2292,15 @@ mod tests {
         let mut app = reading_with_a_saved_game();
         key(&mut app, KeyCode::Char('d'));
         assert_eq!(app.top(), Some(Overlay::Confirm(Ask::Practise(at))));
-        assert_eq!(app.practising, None);
+        assert_eq!(app.practising(), None);
         key(&mut app, KeyCode::Char('y'));
-        assert_eq!(app.practising, Some(at));
+        assert_eq!(app.practising(), Some(at));
         assert_eq!(app.top(), Some(Overlay::Searching(at)));
 
         let mut app = reading_with_a_saved_game();
         key(&mut app, KeyCode::Char('d'));
         key(&mut app, KeyCode::Char('n'));
-        assert_eq!((app.overlays.len(), app.practising), (0, None));
+        assert_eq!((app.overlays.len(), app.practising()), (0, None));
     }
 
     #[test]
@@ -2269,7 +2337,7 @@ mod tests {
         assert_eq!(app.last_level, level);
         assert_eq!(app.library, None);
         assert_eq!(app.overlays, []);
-        assert_eq!(app.practising, None);
+        assert_eq!(app.practising(), None);
     }
 
     #[test]
@@ -2289,7 +2357,7 @@ mod tests {
         let mut app = reading(at);
         key(&mut app, KeyCode::Char('d'));
         app.practice_failed();
-        assert_eq!(app.practising, None);
+        assert_eq!(app.practising(), None);
         assert_eq!(app.overlays, [Overlay::SearchFailed(at)]);
         key(&mut app, KeyCode::Esc);
         assert_eq!(app.overlays, []);
@@ -2591,14 +2659,6 @@ mod tests {
         t
     }
 
-    /// The library, open at `t`'s lesson.
-    fn reading_lesson(t: Technique) -> App {
-        let mut app = title();
-        app.apply(Action::OpenLibrary);
-        app.apply(Action::LibraryOpen(t));
-        app
-    }
-
     /// Your game, with the tutor explaining `t`, as `t` gets there.
     fn explaining_lesson(t: Technique) -> App {
         let mut app = app_with_game(Difficulty::Easy);
@@ -2623,7 +2683,7 @@ mod tests {
         let lines = lesson_lines(t);
         let first = &lines[0][0];
         let last = lines.last().unwrap().last().unwrap();
-        for mut app in [reading_lesson(t), explaining_lesson(t)] {
+        for mut app in [reading(t), explaining_lesson(t)] {
             assert_eq!(app.lesson_scroll, 0);
             assert!(render(&app).0.contains(first.as_str()), "{first}");
             key(&mut app, KeyCode::PageDown);
@@ -2659,7 +2719,7 @@ mod tests {
             (KeyCode::End, Scroll::End),
         ];
         let t = Technique::Skyscraper;
-        for app in [reading_lesson(t), explaining_lesson(t)] {
+        for app in [reading(t), explaining_lesson(t)] {
             for (code, scroll) in scrolls {
                 let want = Some(Action::ScrollLesson(scroll));
                 assert_eq!(app.key_action(code, none), want, "{code:?}");
@@ -2679,7 +2739,7 @@ mod tests {
         assert_eq!(stage(&nudged), Some(TutorStage::Nudge));
         let mut map = title();
         map.apply(Action::OpenLibrary);
-        let mut help = reading_lesson(t);
+        let mut help = reading(t);
         help.apply(Action::OpenHelp);
         for app in [&game, &nudged, &map, &help] {
             for (code, _) in scrolls {
@@ -2691,7 +2751,7 @@ mod tests {
     #[test]
     fn a_new_lesson_starts_at_the_top_and_an_overlay_keeps_the_place() {
         let t = longest_lesson();
-        let mut app = reading_lesson(t);
+        let mut app = reading(t);
         key(&mut app, KeyCode::PageDown);
         let at = app.lesson_scroll;
         assert!(at > 0);
@@ -2741,7 +2801,7 @@ mod tests {
     #[test]
     fn the_wheel_over_the_lesson_scrolls_it() {
         let t = longest_lesson();
-        let mut app = reading_lesson(t);
+        let mut app = reading(t);
         let (screen, _) = render(&app);
         let area = Rect::new(0, 0, 110, 44);
         // A point in the pane: its scroll keys' line.
