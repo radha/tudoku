@@ -99,7 +99,7 @@ x86-64-v2, one thread.
 | P6 | `core/src/logic/wings.rs:206-295` `wxyz` | `holders`/`locked` recomputed for three digits inside the loop over z; `zcells` allocated and 20 peers walked per z. 5.8% of Master grading. | 25.5 → 15.7 µs/call |
 | P7 | `core/src/logic/chains.rs:345-398` `link_all` | The link table costs more than the search: a SipHash `HashMap` lookup per node per house, a scan of all extras per node, about a thousand small `Vec`s. Grouped X-Chain is 12.3% of finder time. | Grouped X-Chain 84 → 49, AIC with ALS 805 → 715 µs/call |
 | P8 | `core/src/logic/colouring.rs:179-189` `trap` | Scans 81 cells with nested `any(sees)`; masks do the same. | 9.4 → 7.5 µs/call |
-| P9 | `core/src/deal.rs:172` `try_practice` | Idea, unmeasured. In solve order a hidden quad can only fire in a house with all 9 cells empty (otherwise the other cells form a naked subset tried first), and a Jellyfish needs a digit with 8 or more unplaced lines. Only 38% of minimal puzzles have a house with no givens, so a practice search for hidden quad could skip grading the rest. | not measured |
+| P9 | `core/src/deal.rs:172` `try_practice` | Built in `7ad6ee7`, removed in `1e7835e`: see "Tried and rejected". In solve order a hidden quad can only fire in a house with all 9 cells empty (otherwise the other cells form a naked subset tried first), and a Jellyfish needs a digit with 8 or more unplaced lines. Only 38% of minimal puzzles have a house with no givens, so a practice search for hidden quad could skip grading the rest. | 178.5 → 151.0 µs/attempt (-15%, bar -20%): rejected |
 
 Combined, prototyped in scratch copies with all 212 engine tests passing
 and identical grades on 30,000 puzzles: P1, P3-P6 took grading from 77.9
@@ -125,6 +125,18 @@ them, in `docs/superpowers/spikes/2026-12-09-review-prototypes/` (removed in e2c
   scan: 3%, within noise.
 - A short first pass before the full chain search: slower. The AIC search
   itself has no cheap cut.
+- P9, a practice search that skips grading when the givens rule the
+  technique out (built in `7ad6ee7`, removed in `1e7835e`). The hidden quad
+  test (some house has no givens) never turned away a puzzle that used a
+  hidden quad (200,000 seeded puzzles, 34 users) and rejected 62% of dug
+  puzzles. But per attempt it saved only 15% at the level ceiling
+  (178.5 → 151.0 µs), against a bar of 20%; its 48% saving after the search
+  widens to every level didn't change that. The median time to deal a hidden
+  quad practice moved from 0.369 to 0.355 s (100 runs); the 0.471 → 0.26 s in
+  `7ad6ee7`'s message mixes in eight finder speed-ups. The Jellyfish test
+  (some digit given at most once) rejected 24.9% against a bar of 25%, and
+  the hidden triple test (a house with at most 2 givens) rejected none, so
+  neither was kept.
 
 ### Not worth doing
 
