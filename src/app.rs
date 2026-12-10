@@ -565,7 +565,7 @@ impl App {
         let at = self.lesson_scroll;
         let to = match scroll {
             Scroll::Rows(n) => at.saturating_add_signed(isize::from(n)),
-            Scroll::Pages(n) => at.saturating_add_signed(isize::from(n) * view.window as isize),
+            Scroll::Pages(n) => view.page(at, n),
             Scroll::Top => 0,
             Scroll::End => usize::MAX,
         };
@@ -2599,8 +2599,10 @@ mod tests {
             assert_eq!(app.lesson_scroll, 0);
             assert!(render(&app).0.contains(first.as_str()), "{first}");
             key(&mut app, KeyCode::PageDown);
+            let view = app.steps_view().unwrap();
             let page = app.lesson_scroll;
             assert!(page > 0, "a page on");
+            assert_eq!(page, view.page(0, 1), "a page on stops at a step");
             key(&mut app, KeyCode::End);
             let end = app.lesson_scroll;
             assert!(end >= page);
@@ -2608,7 +2610,9 @@ mod tests {
             key(&mut app, KeyCode::PageDown);
             assert_eq!(app.lesson_scroll, end, "nothing past the end");
             key(&mut app, KeyCode::PageUp);
-            assert_eq!(app.lesson_scroll, end - page, "a page back");
+            let back = app.lesson_scroll;
+            assert_eq!(back, view.page(end, -1), "a page back stops at a step");
+            assert!(back < end, "a page back");
             key(&mut app, KeyCode::Home);
             assert_eq!(app.lesson_scroll, 0);
             key(&mut app, KeyCode::PageUp);

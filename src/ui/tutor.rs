@@ -404,6 +404,46 @@ impl StepsView {
         self.rows.len().saturating_sub(self.window)
     }
 
+    /// The rows of each step, in order.
+    fn steps(&self) -> Vec<Range<usize>> {
+        let mut steps: Vec<Range<usize>> = Vec::new();
+        for (y, row) in self.rows.iter().enumerate() {
+            match (row.step, row.first) {
+                (Some(_), true) => steps.push(y..y + 1),
+                (Some(_), false) => steps.last_mut().expect("a step starts first").end = y + 1,
+                (None, _) => {}
+            }
+        }
+        steps
+    }
+
+    /// The scroll one page (`pages` is 1 or -1) from `at`. Down goes to
+    /// the first row of the first step the window at `at` shows only
+    /// part of, when that is past `at`, else a window further. Up goes
+    /// to the start of the step cut at the window's top, if any, else to
+    /// the furthest step start back whose window still reaches `at`,
+    /// else a window back. So no step is skipped whole, and each can be
+    /// brought to the window's top. Within `0..=scroll_max()`.
+    pub fn page(&self, at: usize, pages: i8) -> usize {
+        let steps = self.steps();
+        let to = if pages > 0 {
+            steps
+                .iter()
+                .find(|s| s.end > at + self.window && s.start > at)
+                .map_or(at + self.window, |s| s.start)
+        } else {
+            let cut = steps.iter().find(|s| s.start < at && s.end > at);
+            cut.map(|s| s.start).unwrap_or_else(|| {
+                steps
+                    .iter()
+                    .map(|s| s.start)
+                    .find(|&start| start < at && start + self.window >= at)
+                    .unwrap_or(at.saturating_sub(self.window))
+            })
+        };
+        to.min(self.scroll_max())
+    }
+
     /// The scroll that shows `stage`: `offset` itself while its steps are
     /// whole in the window, else its first row at the window's top, as
     /// far as the steps scroll.
@@ -1921,6 +1961,53 @@ pub(crate) mod tests {
     fn explain_scrolls_the_same_on_a_larger_terminal() {
         for &t in Technique::ALL {
             scrolls_and_never_cuts(t, W, 50);
+        }
+    }
+
+    #[test]
+    fn paging_shows_every_step_whole() {
+        for &t in Technique::ALL {
+            for keys in [EXPLAIN_KEY_ROWS, LIBRARY_KEY_ROWS] {
+                let view = steps_view(&example(t).unwrap(), keys);
+                let steps = view.steps();
+                let whole = |offsets: &[usize]| {
+                    for s in &steps {
+                        let fits = s.len() <= view.window;
+                        let seen = offsets.iter().any(|&at| {
+                            if fits {
+                                s.start >= at && s.end <= at + view.window
+                            } else {
+                                s.start == at
+                            }
+                        });
+                        assert!(seen, "{t:?} keys {keys}: step at rows {s:?} {offsets:?}");
+                    }
+                };
+                let mut down = vec![0];
+                loop {
+                    let at = *down.last().unwrap();
+                    let to = view.page(at, 1);
+                    if to == at {
+                        break;
+                    }
+                    assert!(to > at && down.len() <= view.rows.len(), "{t:?}");
+                    down.push(to);
+                }
+                assert_eq!(down.last(), Some(&view.scroll_max()), "{t:?} down");
+                whole(&down);
+                let mut up = vec![view.scroll_max()];
+                loop {
+                    let at = *up.last().unwrap();
+                    let to = view.page(at, -1);
+                    if to == at {
+                        break;
+                    }
+                    assert!(to < at && up.len() <= view.rows.len(), "{t:?}");
+                    up.push(to);
+                }
+                assert_eq!(up.last(), Some(&0), "{t:?} up");
+                whole(&up);
+            }
         }
     }
 
