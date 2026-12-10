@@ -204,6 +204,19 @@ mod tests {
     }
 
     #[test]
+    fn every_data_line_is_one_technique_s_example() {
+        // A misspelt name or a second line for a technique would never be
+        // used; the lines must be the techniques, once each, in order.
+        let mut lines = EXAMPLES.lines();
+        assert!(lines.next().is_some_and(|h| h.starts_with('#')), "header");
+        let used: Vec<Technique> = lines
+            .map(|l| parse(l).unwrap_or_else(|| panic!("unusable line: {l:.40}")))
+            .map(|e| e.step.technique)
+            .collect();
+        assert_eq!(used, Technique::ALL);
+    }
+
+    #[test]
     fn find_examples_finds_a_common_technique() {
         let lines = find_examples(&[Technique::Pointing], 7, 200);
         assert_eq!(lines.len(), 1);

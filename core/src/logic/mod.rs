@@ -17,158 +17,78 @@ mod wings;
 
 use crate::sudoku::{Board, CELLS, HOUSES, N, box_of_cell, candidates_mask, col_of, peers, row_of};
 
-/// Solving techniques, ordered from easiest to hardest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Technique {
-    FullHouse,
-    NakedSingle,
-    HiddenSingle,
-    Pointing,
-    Claiming,
-    NakedPair,
-    HiddenPair,
-    NakedTriple,
-    HiddenTriple,
-    NakedQuad,
-    HiddenQuad,
-    XWing,
-    Skyscraper,
-    TwoStringKite,
-    Crane,
-    EmptyRectangle,
-    XYWing,
-    UniqueRectangle1,
-    UniqueRectangle2,
-    UniqueRectangle3,
-    UniqueRectangle4,
-    HiddenRectangle,
-    Swordfish,
-    XYZWing,
-    WWing,
-    FinnedXWing,
-    RemotePair,
-    SimpleColouring,
-    BugPlusOne,
-    BugPlusN,
-    Jellyfish,
-    FinnedSwordfish,
-    WXYZWing,
-    FinnedJellyfish,
-    ExtendedRectangle,
-    UniqueLoop,
-    XChain,
-    GroupedXChain,
-    Medusa,
-    XYChain,
-    Aic,
-    AlsXz,
-    AlsXyWing,
-    SueDeCoq,
-    DeathBlossom,
-    AicWithAls,
+/// Every technique, ordered from easiest to hardest. The enum, `ALL` and
+/// `name()` all come from this one list, so none can fall behind another.
+macro_rules! techniques {
+    ($($variant:ident => $name:literal,)+) => {
+        /// Solving techniques, ordered from easiest to hardest.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum Technique {
+            $($variant,)+
+        }
+
+        impl Technique {
+            pub const ALL: &'static [Technique] = &[$(Technique::$variant,)+];
+
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Technique::$variant => $name,)+
+                }
+            }
+        }
+    };
+}
+
+techniques! {
+    FullHouse => "full house",
+    NakedSingle => "naked single",
+    HiddenSingle => "hidden single",
+    Pointing => "pointing",
+    Claiming => "claiming",
+    NakedPair => "naked pair",
+    HiddenPair => "hidden pair",
+    NakedTriple => "naked triple",
+    HiddenTriple => "hidden triple",
+    NakedQuad => "naked quad",
+    HiddenQuad => "hidden quad",
+    XWing => "X-Wing",
+    Skyscraper => "Skyscraper",
+    TwoStringKite => "2-String Kite",
+    Crane => "Crane",
+    EmptyRectangle => "Empty Rectangle",
+    XYWing => "XY-Wing",
+    UniqueRectangle1 => "Unique Rectangle 1",
+    UniqueRectangle2 => "Unique Rectangle 2",
+    UniqueRectangle3 => "Unique Rectangle 3",
+    UniqueRectangle4 => "Unique Rectangle 4",
+    HiddenRectangle => "Hidden Rectangle",
+    Swordfish => "Swordfish",
+    XYZWing => "XYZ-Wing",
+    WWing => "W-Wing",
+    FinnedXWing => "finned X-Wing",
+    RemotePair => "Remote Pair",
+    SimpleColouring => "Simple Colouring",
+    BugPlusOne => "BUG+1",
+    BugPlusN => "BUG+n",
+    Jellyfish => "Jellyfish",
+    FinnedSwordfish => "finned Swordfish",
+    WXYZWing => "WXYZ-Wing",
+    FinnedJellyfish => "finned Jellyfish",
+    ExtendedRectangle => "Extended Rectangle",
+    UniqueLoop => "Unique Loop",
+    XChain => "X-Chain",
+    GroupedXChain => "Grouped X-Chain",
+    Medusa => "3D Medusa",
+    XYChain => "XY-Chain",
+    Aic => "AIC",
+    AlsXz => "ALS-XZ",
+    AlsXyWing => "ALS-XY-Wing",
+    SueDeCoq => "Sue de Coq",
+    DeathBlossom => "Death Blossom",
+    AicWithAls => "AIC with ALS",
 }
 
 impl Technique {
-    pub const ALL: &'static [Technique] = &[
-        Technique::FullHouse,
-        Technique::NakedSingle,
-        Technique::HiddenSingle,
-        Technique::Pointing,
-        Technique::Claiming,
-        Technique::NakedPair,
-        Technique::HiddenPair,
-        Technique::NakedTriple,
-        Technique::HiddenTriple,
-        Technique::NakedQuad,
-        Technique::HiddenQuad,
-        Technique::XWing,
-        Technique::Skyscraper,
-        Technique::TwoStringKite,
-        Technique::Crane,
-        Technique::EmptyRectangle,
-        Technique::XYWing,
-        Technique::UniqueRectangle1,
-        Technique::UniqueRectangle2,
-        Technique::UniqueRectangle3,
-        Technique::UniqueRectangle4,
-        Technique::HiddenRectangle,
-        Technique::Swordfish,
-        Technique::XYZWing,
-        Technique::WWing,
-        Technique::FinnedXWing,
-        Technique::RemotePair,
-        Technique::SimpleColouring,
-        Technique::BugPlusOne,
-        Technique::BugPlusN,
-        Technique::Jellyfish,
-        Technique::FinnedSwordfish,
-        Technique::WXYZWing,
-        Technique::FinnedJellyfish,
-        Technique::ExtendedRectangle,
-        Technique::UniqueLoop,
-        Technique::XChain,
-        Technique::GroupedXChain,
-        Technique::Medusa,
-        Technique::XYChain,
-        Technique::Aic,
-        Technique::AlsXz,
-        Technique::AlsXyWing,
-        Technique::SueDeCoq,
-        Technique::DeathBlossom,
-        Technique::AicWithAls,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Technique::FullHouse => "full house",
-            Technique::NakedSingle => "naked single",
-            Technique::HiddenSingle => "hidden single",
-            Technique::Pointing => "pointing",
-            Technique::Claiming => "claiming",
-            Technique::NakedPair => "naked pair",
-            Technique::HiddenPair => "hidden pair",
-            Technique::NakedTriple => "naked triple",
-            Technique::HiddenTriple => "hidden triple",
-            Technique::NakedQuad => "naked quad",
-            Technique::HiddenQuad => "hidden quad",
-            Technique::XWing => "X-Wing",
-            Technique::Skyscraper => "Skyscraper",
-            Technique::TwoStringKite => "2-String Kite",
-            Technique::Crane => "Crane",
-            Technique::EmptyRectangle => "Empty Rectangle",
-            Technique::XYWing => "XY-Wing",
-            Technique::Swordfish => "Swordfish",
-            Technique::XYZWing => "XYZ-Wing",
-            Technique::WWing => "W-Wing",
-            Technique::FinnedXWing => "finned X-Wing",
-            Technique::SimpleColouring => "Simple Colouring",
-            Technique::UniqueRectangle1 => "Unique Rectangle 1",
-            Technique::UniqueRectangle2 => "Unique Rectangle 2",
-            Technique::UniqueRectangle3 => "Unique Rectangle 3",
-            Technique::UniqueRectangle4 => "Unique Rectangle 4",
-            Technique::HiddenRectangle => "Hidden Rectangle",
-            Technique::BugPlusOne => "BUG+1",
-            Technique::BugPlusN => "BUG+n",
-            Technique::Jellyfish => "Jellyfish",
-            Technique::FinnedSwordfish => "finned Swordfish",
-            Technique::WXYZWing => "WXYZ-Wing",
-            Technique::FinnedJellyfish => "finned Jellyfish",
-            Technique::ExtendedRectangle => "Extended Rectangle",
-            Technique::UniqueLoop => "Unique Loop",
-            Technique::RemotePair => "Remote Pair",
-            Technique::XChain => "X-Chain",
-            Technique::GroupedXChain => "Grouped X-Chain",
-            Technique::Medusa => "3D Medusa",
-            Technique::XYChain => "XY-Chain",
-            Technique::Aic => "AIC",
-            Technique::AlsXz => "ALS-XZ",
-            Technique::AlsXyWing => "ALS-XY-Wing",
-            Technique::SueDeCoq => "Sue de Coq",
-            Technique::DeathBlossom => "Death Blossom",
-            Technique::AicWithAls => "AIC with ALS",
-        }
-    }
-
     /// The technique whose `name()` is `name`, in any case.
     pub fn from_name(name: &str) -> Option<Technique> {
         Technique::ALL
@@ -824,7 +744,6 @@ mod tests {
         for (i, &t) in Technique::ALL.iter().enumerate() {
             assert_eq!(t as usize, i, "{t:?}");
         }
-        assert_eq!(*Technique::ALL.last().unwrap(), Technique::AicWithAls);
     }
 
     #[test]
