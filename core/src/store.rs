@@ -17,7 +17,8 @@ use crate::game::{Game, SavedGame};
 const GAME_FILE: &str = "game.json";
 const STATS_FILE: &str = "stats.json";
 
-/// Bumped when the level names change. Version 0 is the five-level build.
+/// Bumped when the level names change. Version 0 is the build with the old level names
+/// (Easy, Medium, Hard, Expert, Zen).
 const STATS_VERSION: u32 = 1;
 
 /// Per-level record. Best times, averages and streaks only count games
@@ -47,19 +48,6 @@ impl LevelStats {
     /// The mean time of the tutor-free solves.
     pub fn average(&self) -> Option<Duration> {
         (self.clean > 0).then(|| Duration::from_millis(self.clean_ms / u64::from(self.clean)))
-    }
-
-    /// Fold in the record of a level that now goes by the same name.
-    fn merge(&mut self, other: LevelStats) {
-        self.solved = self.solved.saturating_add(other.solved);
-        self.best_ms = match (self.best_ms, other.best_ms) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-        self.clean = self.clean.saturating_add(other.clean);
-        self.clean_ms = self.clean_ms.saturating_add(other.clean_ms);
-        self.streak = self.streak.max(other.streak);
-        self.best_streak = self.best_streak.max(other.best_streak);
     }
 }
 
@@ -134,7 +122,7 @@ impl StatsFile {
                 _ => Difficulty::from_name(&name),
             };
             if let Some(level) = level {
-                stats.levels.entry(level).or_default().merge(level_stats);
+                stats.levels.insert(level, level_stats);
             }
         }
         stats
@@ -520,7 +508,7 @@ mod tests {
     fn a_save_from_a_newer_tudoku_is_kept_aside() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path());
-        let mut saved = serde_json::to_value(game().snapshot()).unwrap();
+        let mut saved = crate::game::saved(&game());
         saved["version"] = 99.into();
         fs::write(dir.path().join(GAME_FILE), saved.to_string()).unwrap();
         assert!(store.load_game().is_none());

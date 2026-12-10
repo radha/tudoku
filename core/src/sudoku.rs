@@ -41,7 +41,7 @@ pub const fn box_of_cell(i: usize) -> usize {
 }
 
 /// The 20 peers of every cell: the other cells sharing its row, column or box.
-pub static PEERS: [[u8; 20]; CELLS] = build_peers();
+static PEERS: [[u8; 20]; CELLS] = build_peers();
 
 /// All 27 houses: rows 0-8, then columns 9-17, then boxes 18-26.
 pub static HOUSES: [[u8; N]; 27] = build_houses();
@@ -236,15 +236,10 @@ impl Solver {
     }
 }
 
-/// Count solutions up to `limit` using MRV backtracking. Fast enough for
-/// uniqueness checks during generation.
-pub fn count_solutions(board: &Board, limit: u32) -> u32 {
-    Solver::new(board).count(limit)
-}
-
-/// True when the puzzle has exactly one solution.
+/// True when the puzzle has exactly one solution (MRV backtracking, fast
+/// enough for uniqueness checks during generation).
 pub fn is_unique(puzzle: &Board) -> bool {
-    count_solutions(puzzle, 2) == 1
+    Solver::new(puzzle).count(2) == 1
 }
 
 /// Solve the puzzle, returning the first solution found (if any).
@@ -490,11 +485,6 @@ pub fn parse_board(s: &str) -> Option<Board> {
     (n == CELLS).then_some(b)
 }
 
-/// The inverse of [`parse_board`], using `0` for empty cells.
-pub fn format_board(b: &Board) -> String {
-    b.iter().map(|&v| char::from(b'0' + v)).collect()
-}
-
 /// True when `b` is a complete grid that obeys every Sudoku rule.
 pub fn is_valid_solution(b: &Board) -> bool {
     HOUSES.iter().all(|house| {
@@ -621,8 +611,9 @@ mod tests {
         let (p, s) = test_board();
         assert_eq!(p[0], 5);
         assert_eq!(p[2], 0);
-        assert_eq!(parse_board(&format_board(&p)), Some(p));
-        assert_eq!(parse_board(&format_board(&s)), Some(s));
+        let text =
+            "530070000600195000098000060800060003400803001700020006060000280000419005000080079";
+        assert_eq!(parse_board(text), Some(p));
         assert_eq!(parse_board("123"), None);
         assert_eq!(parse_board(&"1".repeat(82)), None);
         assert_eq!(parse_board(&"x".repeat(81)), None);
@@ -639,7 +630,7 @@ mod tests {
         let mut bad = solved;
         bad[idx(8, 8)] = 0; // needs 9 ...
         bad[idx(0, 8)] = 9; // ... but 9 is now used in column 8
-        assert_eq!(count_solutions(&bad, 2), 0);
+        assert_eq!(Solver::new(&bad).count(2), 0);
         assert_eq!(solve_one(&bad), None);
     }
 }

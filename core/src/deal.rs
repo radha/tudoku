@@ -158,7 +158,7 @@ pub fn deal<R: Rng>(level: Difficulty, rng: &mut R) -> Deal {
 
 /// How long a practice search keeps to the strategy's own level before it
 /// also takes puzzles from harder ones.
-pub const WIDEN_AFTER: Duration = Duration::from_secs(1);
+const WIDEN_AFTER: Duration = Duration::from_secs(1);
 
 /// Whether a puzzle graded `grade` suits practising `t`: its solve uses
 /// `t`, and its hardest step is at `t`'s level, or, once `wide`, at any

@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::deal::Difficulty;
 use crate::logic::{Effect, Step};
 use crate::sudoku::{
-    ALL_DIGITS, Board, CELLS, col_of, format_board, idx, is_unique, is_valid_solution, parse_board,
-    peers, row_of, solve_one,
+    ALL_DIGITS, Board, CELLS, col_of, idx, is_unique, is_valid_solution, parse_board, peers,
+    row_of, solve_one,
 };
 use crate::tutor::NoteMode;
 
@@ -42,7 +42,7 @@ impl UndoEntry {
 /// the tutor also carry `hinted` cells (and `prev_hinted` in undo
 /// entries); those are ignored, so a hinted cell resumes as an ordinary
 /// entry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct SavedGame {
     version: u32,
     difficulty: String,
@@ -81,7 +81,7 @@ impl Serialize for BoardText {
 
 /// [`SavedGame`] by reference, for writing a save without copying the
 /// undo history: the same fields in the same order, so it serializes to
-/// exactly what `snapshot()` does. Only written, never read back.
+/// what is read back as a [`SavedGame`]. Only written, never read.
 #[derive(Serialize)]
 pub(crate) struct SavedGameRef<'a> {
     version: u32,
@@ -499,26 +499,7 @@ impl Game {
             .map(|(m, _)| m.as_str())
     }
 
-    pub fn snapshot(&self) -> SavedGame {
-        let puzzle: Board = std::array::from_fn(|i| if self.given[i] { self.values[i] } else { 0 });
-        SavedGame {
-            version: SAVE_VERSION,
-            difficulty: self.difficulty.name().to_string(),
-            puzzle: format_board(&puzzle),
-            solution: format_board(&self.solution),
-            values: format_board(&self.values),
-            notes: self.notes.to_vec(),
-            selected: self.selected,
-            notes_mode: self.notes_mode,
-            mistakes: self.mistakes,
-            tutor_used: self.tutor_used,
-            elapsed_ms: u64::try_from(self.elapsed().as_millis()).unwrap_or(u64::MAX),
-            undo: self.undo.clone(),
-            redo: self.redo.clone(),
-        }
-    }
-
-    /// What `snapshot()` holds, borrowed from the game, to write out.
+    /// What is saved, borrowed from the game, to write out.
     pub(crate) fn saved_ref(&self) -> SavedGameRef<'_> {
         let puzzle: Board = std::array::from_fn(|i| if self.given[i] { self.values[i] } else { 0 });
         SavedGameRef {
@@ -582,11 +563,17 @@ impl Game {
     }
 }
 
+/// A game as the JSON a save file holds, through the production writer.
+#[cfg(test)]
+pub(crate) fn saved(g: &Game) -> serde_json::Value {
+    serde_json::to_value(g.saved_ref()).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::logic::Technique;
-    use crate::sudoku::{candidates_mask, test_board};
+    use crate::sudoku::test_board;
 
     fn test_game() -> Game {
         let (p, s) = test_board();
@@ -670,7 +657,7 @@ mod tests {
             ("Expert", Difficulty::Hard),
             ("Medium", Difficulty::Easy),
         ] {
-            let mut v = serde_json::to_value(g.snapshot()).unwrap();
+            let mut v = saved(&g);
             v["version"] = 1.into();
             v["difficulty"] = old.into();
             let back = Game::restore(serde_json::from_value(v).unwrap()).unwrap();
@@ -685,13 +672,18 @@ mod tests {
         solution[0] = 3;
         let mut puzzle = solution;
         puzzle[CELLS - 1] = 0;
-        let saved = Game::new(Difficulty::Easy, puzzle, solution).snapshot();
+        let saved = serde_json::from_value::<SavedGame>(saved(&Game::new(
+            Difficulty::Easy,
+            puzzle,
+            solution,
+        )))
+        .unwrap();
         assert!(Game::restore(saved).is_err());
     }
 
     #[test]
     fn version_2_saves_use_current_names_and_reject_unknown_ones() {
-        let mut v = serde_json::to_value(test_game().snapshot()).unwrap();
+        let mut v = saved(&test_game());
         assert_eq!(v["version"], 2);
         v["difficulty"] = "Master".into();
         let back = Game::restore(serde_json::from_value(v.clone()).unwrap()).unwrap();
@@ -705,7 +697,7 @@ mod tests {
         let mut g = test_game();
         g.set_selected(0, 2);
         g.enter_digit(4); // correct, as a hint would have placed it
-        let mut v = serde_json::to_value(g.snapshot()).unwrap();
+        let mut v = saved(&g);
         let fields = v.as_object_mut().unwrap();
         fields.remove("tutor_used");
         fields.insert("hints_used".into(), 2.into());
@@ -855,7 +847,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshots_round_trip_through_json() {
+    fn saves_round_trip_through_json() {
         let mut g = test_game();
         g.set_selected(0, 2);
         g.enter_digit(9); // wrong
@@ -867,9 +859,9 @@ mod tests {
         g.set_selected(0, 3);
         g.enter_digit(6); // correct
         g.use_tutor();
-        let saved = g.snapshot();
-        let json = serde_json::to_string(&saved).unwrap();
-        let mut back = Game::restore(serde_json::from_str(&json).unwrap()).unwrap();
+        let json = saved(&g);
+        let elapsed_ms = json["elapsed_ms"].as_u64().unwrap();
+        let mut back = Game::restore(serde_json::from_value(json).unwrap()).unwrap();
         assert_eq!(back.difficulty, g.difficulty);
         assert_eq!(back.values, g.values);
         assert_eq!(back.given, g.given);
@@ -879,7 +871,7 @@ mod tests {
         assert_eq!(back.tutor_used, 1);
         assert!(back.paused, "restored games wait with the clock stopped");
         assert!(!back.completed);
-        assert_eq!(back.elapsed(), Duration::from_millis(saved.elapsed_ms));
+        assert_eq!(back.elapsed(), Duration::from_millis(elapsed_ms));
         back.set_paused(false);
         // Undo history survives the trip.
         for _ in 0..4 {
@@ -893,7 +885,7 @@ mod tests {
 
     #[test]
     fn restore_rejects_tampered_or_finished_saves() {
-        let good = test_game().snapshot();
+        let good = serde_json::from_value::<SavedGame>(saved(&test_game())).unwrap();
         assert!(Game::restore(good.clone()).is_ok());
         let tampered: [fn(&mut SavedGame); 9] = [
             |s| s.version = 99,
@@ -934,7 +926,7 @@ mod tests {
         let mut g = test_game();
         g.set_selected(0, 2);
         g.enter_digit(4);
-        let json = serde_json::to_value(g.snapshot()).unwrap();
+        let json = saved(&g);
         assert!(serde_json::from_value::<SavedGame>(json.clone()).is_ok());
         for (field, bad) in [("cell", 81), ("cell", 300), ("peer", 81), ("peer", 300)] {
             let mut v = json.clone();
@@ -948,37 +940,6 @@ mod tests {
                 serde_json::from_value::<SavedGame>(v).map_or(true, |s| Game::restore(s).is_err());
             assert!(refused, "{field} {bad}");
         }
-    }
-
-    #[test]
-    fn the_borrowed_save_is_the_snapshot_byte_for_byte() {
-        let mut g = test_game();
-        let empty: Vec<usize> = (0..CELLS).filter(|&i| g.values[i] == 0).collect();
-        // Notes everywhere, then right digits that clear peers' notes, a
-        // mistake, and two undos so that both stacks have entries.
-        for &i in &empty {
-            g.notes[i] = candidates_mask(&g.values, i);
-        }
-        for &i in empty.iter().take(6) {
-            g.set_selected(row_of(i), col_of(i));
-            g.enter_digit(g.solution[i]);
-        }
-        let wrong = empty[6];
-        g.set_selected(row_of(wrong), col_of(wrong));
-        g.enter_digit(g.solution[wrong] % 9 + 1);
-        g.undo();
-        g.undo();
-        assert!(g.mistakes > 0 && !g.undo.is_empty() && !g.redo.is_empty());
-        assert!(
-            g.undo
-                .iter()
-                .chain(&g.redo)
-                .any(|e| !e.peer_notes.is_empty())
-        );
-        assert_eq!(
-            serde_json::to_string(&g.saved_ref()).unwrap(),
-            serde_json::to_string(&g.snapshot()).unwrap()
-        );
     }
 
     #[test]

@@ -175,7 +175,7 @@ pub fn rc(cell: usize) -> String {
 }
 
 /// A house as players name it: "row 3", "column 4" or "box 5".
-pub fn house_name(house: usize) -> String {
+pub(super) fn house_name(house: usize) -> String {
     let kind = ["row", "column", "box"][house / N];
     format!("{kind} {}", house % N + 1)
 }
