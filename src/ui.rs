@@ -298,9 +298,9 @@ fn push_cell_hits(hits: &mut Vec<Hit>, ox: u16, oy: u16) {
 pub(super) const WIDE_DIGITS: [&str; 10] =
     ["０", "１", "２", "３", "４", "５", "６", "７", "８", "９"];
 
-/// A rule the width of the board and panel, and the progress bar's two
-/// halves: sliced, so drawing them allocates nothing. Each glyph is three
-/// bytes.
+/// A rule the width of the board and panel, and the progress bar, sliced
+/// for its two halves: constants, so drawing them allocates nothing. Each
+/// glyph is three bytes.
 const RULE: &str = "─────────────────────────────────────────────────────────────────────────────────────────────────────";
 const BAR: &str = "██████████████";
 const BAR_W: usize = 14;
@@ -1137,11 +1137,6 @@ fn draw_game(
     game: &Game,
     hits: &mut Vec<Hit>,
 ) -> Option<Rect> {
-    // Board on the left, number pad + action buttons in a side panel on the
-    // right, centered together as one block. This pins the required
-    // terminal height to the board's own height instead of stacking the
-    // panel underneath it, since terminals are almost always much wider
-    // than they are tall. The header lines up with the board's left edge.
     let (ox, oy) = board_origin(area);
 
     // What the tutor puts in place of your board: its worked example, or
@@ -1243,7 +1238,7 @@ fn draw_header(frame: &mut Frame, area: Rect, (top, bottom): (Line<'static>, Lin
     frame.render_widget(Paragraph::new(vec![top, bottom]), header);
     if header_h(area) > 2 {
         frame.render_widget(
-            Paragraph::new(&RULE[..3 * usize::from(BLOCK_W)]).style(Style::default().fg(GRID_THIN)),
+            Paragraph::new(RULE).style(Style::default().fg(GRID_THIN)),
             Rect::new(ox, top_y + 2, BLOCK_W, 1),
         );
     }
@@ -1375,13 +1370,13 @@ mod tests {
     use super::*;
     use crate::app::{Tutor, TutorStage};
     use crate::library::Library;
-    use crate::logic::{Effect, Grid, Pattern, Step, Technique, rc};
+    use crate::logic::{Grid, Technique};
     use crate::store::Store;
-    use crate::sudoku::{CELLS, candidates_mask, parse_board, test_board};
+    use crate::sudoku::{parse_board, test_board};
     use crate::tutor::{Advice, NoteMode};
     use ratatui::{Terminal, backend::TestBackend};
 
-    fn app_with_game() -> App {
+    pub(super) fn app_with_game() -> App {
         let mut app = App::new(Store::none());
         let (p, s) = test_board();
         app.start_game(Game::new(Difficulty::Easy, p, s));
@@ -1395,6 +1390,11 @@ mod tests {
         let mut drawn = None;
         terminal.draw(|f| drawn = Some(render(f, app))).unwrap();
         (terminal.backend().buffer().clone(), drawn.unwrap())
+    }
+
+    /// `app` drawn `w` x `h`, as the terminal shows it.
+    pub(super) fn screen(app: &App, w: u16, h: u16) -> Buffer {
+        render_on(app, w, h).0
     }
 
     pub(super) fn draw(app: &App, w: u16, h: u16) -> (Vec<String>, Vec<Hit>) {
@@ -1416,7 +1416,7 @@ mod tests {
     /// Screen width for tests: a little roomier than the minimum.
     pub(super) const W: u16 = 110;
 
-    fn cell_hits(hits: &[Hit]) -> usize {
+    pub(super) fn cell_hits(hits: &[Hit]) -> usize {
         hits.iter()
             .filter(|h| matches!(h.action, Some(Action::Board(BoardAction::Select(..)))))
             .count()
@@ -1702,10 +1702,12 @@ mod tests {
         let (ox, oy) = board_origin(area);
         let top = oy + DIGIT_GRID_H + PANEL_GROUP_GAP;
         let pane = Rect::new(ox + BOARD_W + PANEL_GAP, top, PANEL_W, oy + BOARD_H - top);
-        let long = || tutor::tests::long_step_app(NoteMode::Full);
-        assert_eq!(wheel(&long()), Some(pane));
-        assert_eq!(wheel(&helped(long())), None);
-        assert_eq!(wheel(&paused(long())), None);
+        let long = tutor::tests::long_step_app(NoteMode::Full);
+        assert_eq!(wheel(&long), Some(pane));
+        let mut long = helped(long);
+        assert_eq!(wheel(&long), None);
+        long.overlays.clear();
+        assert_eq!(wheel(&paused(long)), None);
     }
 
     #[test]
@@ -1927,13 +1929,7 @@ mod tests {
         game.enter_digit(6);
         game.toggle_notes_mode();
         game.set_selected(0, 0); // a given 5
-        let mut terminal = Terminal::new(TestBackend::new(W, 50)).unwrap();
-        terminal
-            .draw(|f| {
-                render(f, &app);
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
+        let buf = screen(&app, W, 50);
         let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
         let (x, y) = cell_screen(ox, oy, 0, 3);
         let five = &buf[(x + 3, y + 1)];
@@ -1951,10 +1947,8 @@ mod tests {
         game.enter_digit(game.solution[3]);
         let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
         let digit_fg = |app: &App, c| {
-            let mut terminal = Terminal::new(TestBackend::new(W, 50)).unwrap();
-            terminal.draw(|f| drop(render(f, app))).unwrap();
             let (x, y) = cell_screen(ox, oy, 0, c);
-            terminal.backend().buffer()[(x + CELL_W / 2, y + CELL_H / 2)].fg
+            screen(app, W, 50)[(x + CELL_W / 2, y + CELL_H / 2)].fg
         };
         assert_eq!(digit_fg(&app, 3), PEN_SEL);
         app.game.as_mut().unwrap().set_selected(0, 0); // a given 5
@@ -1993,13 +1987,7 @@ mod tests {
         }
         for (k, app) in screens.iter().enumerate() {
             for (w, h) in [(W, 50), (40, 20)] {
-                let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-                terminal
-                    .draw(|f| {
-                        render(f, app);
-                    })
-                    .unwrap();
-                let buf = terminal.backend().buffer();
+                let buf = screen(app, w, h);
                 for y in 0..h {
                     // The cell after a wide glyph is never drawn.
                     let mut hidden = false;
@@ -2017,59 +2005,6 @@ mod tests {
         }
     }
 
-    /// The tutor pane's inside rows, as drawn `W` columns wide.
-    fn pane_rows(lines: &[String]) -> Vec<String> {
-        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
-        let x = usize::from(ox + BOARD_W + PANEL_GAP);
-        let top = usize::from(oy + DIGIT_GRID_H + PANEL_GROUP_GAP);
-        let h = usize::from(BOARD_H - DIGIT_GRID_H - PANEL_GROUP_GAP);
-        lines[top + 1..top + h - 1]
-            .iter()
-            .map(|l| {
-                l.chars()
-                    .skip(x + 1)
-                    .take(usize::from(PANEL_W - 2))
-                    .collect()
-            })
-            .collect()
-    }
-
-    /// The pane's words, with its wrapped lines joined back up.
-    fn pane_text(lines: &[String]) -> String {
-        pane_rows(lines)
-            .iter()
-            .map(|r| r.trim())
-            .filter(|r| !r.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
-    fn names_a_cell(text: &str) -> bool {
-        text.as_bytes()
-            .windows(4)
-            .any(|w| w[0] == b'r' && w[1].is_ascii_digit() && w[2] == b'c' && w[3].is_ascii_digit())
-    }
-
-    #[test]
-    fn try_first_pane_names_nothing() {
-        let mut app = app_with_game();
-        app.apply(Action::Tutor);
-        let (lines, hits) = draw(&app, W, 50);
-        let pane = pane_text(&lines);
-        assert!(pane.contains("Try first."), "{pane}");
-        assert!(!pane.contains("Look for") && !names_a_cell(&pane), "{pane}");
-        assert!(
-            !pane.contains("Going by placed digits"),
-            "said already: {pane}"
-        );
-        for want in [Action::Tutor, Action::CloseTutor] {
-            assert!(hits.iter().any(|h| h.action == Some(want)), "{want:?}");
-        }
-        // Your board, not the step on it.
-        let (screen, _) = draw(&app, W, 50);
-        assert!(!text(&screen).contains("EXAMPLE"));
-    }
-
     #[test]
     fn popups_never_sit_on_half_a_board_digit() {
         // A board digit is two columns wide: the screen skips the column
@@ -2085,204 +2020,19 @@ mod tests {
             app.overlays = vec![overlay];
             for (w, h) in (MIN_W..MIN_W + 12).flat_map(|w| (MIN_H..MIN_H + 4).map(move |h| (w, h)))
             {
-                let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-                let mut hits = Vec::new();
-                terminal.draw(|f| hits = render(f, &app).hits).unwrap();
-                let buf = terminal.backend().buffer();
+                let (lines, hits) = draw(&app, w, h);
                 // The popup swallows clicks on itself.
                 let r = hits
                     .iter()
-                    .find(|hit| hit.action.is_none() && hit.rect != buf.area)
+                    .find(|hit| hit.action.is_none() && hit.rect != Rect::new(0, 0, w, h))
                     .unwrap()
                     .rect;
                 for y in r.y + 1..r.bottom() - 1 {
-                    assert_eq!(
-                        buf[(r.x, y)].symbol(),
-                        "│",
-                        "{overlay:?} at {w}x{h}, row {y}"
-                    );
+                    let edge = lines[usize::from(y)].chars().nth(usize::from(r.x));
+                    assert_eq!(edge, Some('│'), "{overlay:?} at {w}x{h}, row {y}");
                 }
             }
         }
-    }
-
-    #[test]
-    fn nudge_pane_names_only_the_strategy() {
-        let mut app = app_with_game();
-        app.apply(Action::Tutor);
-        app.apply(Action::Tutor); // past "try first"
-        let (lines, hits) = draw(&app, W, 50);
-        let pane = pane_text(&lines);
-        assert!(pane.contains("Look for"), "{pane}");
-        assert!(
-            pane.contains("HIDDEN SINGLE") || pane.contains("NAKED SINGLE"),
-            "{pane}"
-        );
-        assert!(!names_a_cell(&pane), "{pane}");
-        // The number pad moves up to the board's top to make room.
-        let (_, oy) = board_origin(Rect::new(0, 0, W, 50));
-        let pad = hits
-            .iter()
-            .find(|h| h.action == Some(Action::Board(BoardAction::Digit(1))))
-            .unwrap();
-        assert_eq!(pad.rect.y, oy);
-        // Its keys are clickable too.
-        for want in [Action::Tutor, Action::CloseTutor] {
-            assert!(hits.iter().any(|h| h.action == Some(want)), "{want:?}");
-        }
-    }
-
-    #[test]
-    fn pair_mark_mode_says_so() {
-        let mut app = app_with_game();
-        app.apply(Action::Tutor);
-        app.apply(Action::Tutor); // past "try first"
-        let pane = pane_text(&draw(&app, W, 50).0);
-        assert!(
-            pane.contains("Going by placed digits — your notes aren't filled in yet."),
-            "{pane}"
-        );
-
-        let mut app = app_with_game();
-        let game = app.game.as_mut().unwrap();
-        for i in 0..CELLS {
-            if game.values[i] == 0 {
-                game.notes[i] = candidates_mask(&game.values, i);
-            }
-        }
-        app.apply(Action::Tutor);
-        let pane = pane_text(&draw(&app, W, 50).0);
-        assert!(!pane.contains("Going by placed"), "full notes: {pane}");
-    }
-
-    #[test]
-    fn wrong_digit_advice_names_the_cell() {
-        let mut app = app_with_game();
-        app.apply(Action::Board(BoardAction::Digit(9))); // (0,2) wants a 4
-        app.apply(Action::Tutor);
-        let pane = pane_text(&draw(&app, W, 50).0);
-        assert!(pane.contains("r1c3 is wrong: clear it first."), "{pane}");
-    }
-
-    #[test]
-    fn show_me_names_the_cell_and_the_digit() {
-        let mut app = app_with_game();
-        for _ in 0..4 {
-            app.apply(Action::Tutor); // try first, nudge, explain, show me
-        }
-        let tutor = app.tutor.clone().unwrap();
-        let Advice::Step(step) = &tutor.advice else {
-            panic!("expected a step")
-        };
-        let Effect::Place { cell, digit } = step.effect else {
-            panic!("expected a placement")
-        };
-        let (lines, hits) = draw(&app, W, 50);
-        let pane = pane_text(&lines);
-        let want = format!("{} is {digit}", rc(cell));
-        assert!(pane.contains(&want), "{pane}");
-        assert!(pane.contains("do it for me"), "{pane}");
-        assert!(hits.iter().any(|h| h.action == Some(Action::TutorApply)));
-        assert_eq!(tutor.stage, TutorStage::ShowMe);
-        assert!(
-            text(&lines).contains(&format!(" {} ", tutor::heading(step.technique))),
-            "the pane is titled with the strategy"
-        );
-    }
-
-    #[test]
-    fn a_paused_tutor_shows_only_its_frame() {
-        for presses in [1, 3] {
-            let mut app = app_with_game();
-            for _ in 0..presses {
-                app.apply(Action::Tutor);
-            }
-            let Some(Advice::Step(step)) = app.tutor.as_ref().map(|t| t.advice.clone()) else {
-                panic!("expected a step")
-            };
-            app.pause();
-            let (lines, _) = draw(&app, W, 50);
-            let rows = pane_rows(&lines);
-            assert!(rows.iter().all(|r| r.trim().is_empty()), "{rows:?}");
-            let screen = text(&lines);
-            assert!(screen.contains("╭ Tutor ─"), "{presses}: a plain frame");
-            assert!(
-                !screen.contains(&tutor::heading(step.technique)),
-                "{presses}"
-            );
-            assert_eq!(
-                cell_row(&lines, 0, 0, 1),
-                " ".repeat(usize::from(CELL_W)),
-                "{presses}: the board is hidden too"
-            );
-        }
-    }
-
-    #[test]
-    fn show_me_lists_what_goes() {
-        let shown = |digit: Option<u8>, removals: Vec<(usize, u16)>| {
-            let mut app = app_with_game();
-            app.tutor = Some(Tutor {
-                mode: NoteMode::Full,
-                advice: Advice::Step(Step {
-                    technique: Technique::Pointing,
-                    effect: Effect::Eliminate(removals),
-                    pattern: Pattern {
-                        digit,
-                        ..Default::default()
-                    },
-                    why: "Because.".to_string(),
-                }),
-                stage: TutorStage::ShowMe,
-            });
-            pane_text(&draw(&app, W, 50).0)
-        };
-        let pane = shown(Some(4), vec![(2, 1 << 4), (3, 1 << 4)]);
-        assert!(pane.contains("Because. Not 4: r1c3, r1c4"), "{pane}");
-        let pane = shown(None, vec![(2, 0b110), (3, 1 << 9)]);
-        assert!(pane.contains("r1c3: not 1 and 2 r1c4: not 9"), "{pane}");
-    }
-
-    #[test]
-    fn one_digit_out_of_every_cell_reads_as_not_d() {
-        let shown = |step: Step| {
-            let mut app = app_with_game();
-            app.tutor = Some(Tutor {
-                mode: NoteMode::Full,
-                advice: Advice::Step(step),
-                stage: TutorStage::ShowMe,
-            });
-            pane_text(&draw(&app, W, 50).0)
-        };
-        // A pattern on several digits can still take out just one.
-        let pane = shown(Step {
-            technique: Technique::NakedPair,
-            effect: Effect::Eliminate(vec![(2, 1 << 7), (3, 1 << 7)]),
-            pattern: Pattern::default(),
-            why: "Because.".to_string(),
-        });
-        assert!(pane.contains("Not 7: r1c3, r1c4"), "{pane}");
-        // A real XY-Wing, whose pattern names no digit.
-        let p = parse_board(
-            "800000046007000020920004005000010800035740000080090004000000060600500000200006013",
-        )
-        .unwrap();
-        let mut grid = Grid::new(&p);
-        let step = loop {
-            let step = grid.next_step().expect("the puzzle needs an XY-Wing");
-            if step.technique == Technique::XYWing {
-                break step;
-            }
-            grid.apply(&step);
-        };
-        assert_eq!(step.pattern.digit, None);
-        let Effect::Eliminate(removals) = &step.effect else {
-            panic!("an XY-Wing eliminates")
-        };
-        let z = removals[0].1.trailing_zeros();
-        let pane = shown(step);
-        assert!(pane.contains(&format!("Not {z}:")), "{pane}");
-        assert!(!pane.contains(": not"), "{pane}");
     }
 
     /// FNV-1a 64: written out so the digest means the same on every
@@ -2296,10 +2046,8 @@ mod tests {
 
     /// A screen's name, then every cell in order: symbol, colours, modifiers.
     fn frame_hash(name: &str, app: &App) -> u64 {
-        let mut terminal = Terminal::new(TestBackend::new(W, 50)).unwrap();
-        terminal.draw(|f| _ = render(f, app)).unwrap();
         let mut h = fnv(name.as_bytes(), 0xcbf2_9ce4_8422_2325);
-        for cell in &terminal.backend().buffer().content {
+        for cell in &screen(app, W, 50).content {
             let style = format!(
                 "|{:?}|{:?}|{:?}|{:?}|",
                 cell.fg,

@@ -186,10 +186,10 @@ mod tests {
     use crate::logic::Technique;
     use crate::store::Store;
     use crate::tutor::lessons::gist;
-    use crate::ui::tests::{W, draw, text};
+    use crate::ui::tests::{W, draw, render_on, text};
     use crate::ui::tutor::heading;
-    use crate::ui::{Hit, MIN_H, MIN_W, SEL_BG, hit_at, render};
-    use ratatui::{Terminal, backend::TestBackend, layout::Rect};
+    use crate::ui::{Hit, MIN_H, MIN_W, SEL_BG, hit_at};
+    use ratatui::layout::Rect;
 
     fn reading(library: Library) -> App {
         let mut app = App::new(Store::none());
@@ -234,11 +234,8 @@ mod tests {
     /// the number of cells with the highlight background on the
     /// highlighted row, the click targets and the popup's inner area.
     fn highlighted_row(at: Technique) -> (usize, Vec<Hit>, Rect) {
-        let app = reading(Library::Map { at });
-        let mut terminal = Terminal::new(TestBackend::new(MIN_W, MIN_H)).unwrap();
-        let mut hits = Vec::new();
-        terminal.draw(|f| hits = render(f, &app).hits).unwrap();
-        let buf = terminal.backend().buffer();
+        let (buf, drawn) = render_on(&reading(Library::Map { at }), MIN_W, MIN_H);
+        let hits = drawn.hits;
         let popup = hits.iter().find(|h| h.action.is_none()).unwrap().rect;
         let inner = Rect::new(popup.x + 2, popup.y + 1, popup.width - 4, popup.height - 2);
         let open = Some(Action::LibraryOpen(at));

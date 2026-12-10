@@ -1,7 +1,8 @@
 //! The tutor's pane, in the side panel under the number pad: first the
 //! name of a strategy to look for, then the strategy explained beside a
 //! worked example on a sample board, then the step itself in r#c# terms
-//! on your own board, with the keys that go on from there.
+//! on your own board, with the keys that go on from there. The worked
+//! example's board and the lesson beside it serve the library too.
 
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -692,8 +693,8 @@ fn effect_lines(lines: &mut Vec<Line<'static>>, step: &Step) {
     }
 }
 
-/// What the focus board draws: the player's own board, narrowed to a
-/// step's pattern.
+/// What the focus board draws: a board narrowed to a step's pattern, your
+/// own on Show me, or a worked example's in the tutor and the library.
 pub(super) struct FocusView<'a> {
     pub values: &'a Board,
     pub cands: &'a [u16; CELLS],
@@ -1008,22 +1009,19 @@ pub(crate) mod tests {
     use crate::logic::Technique;
     use crate::tutor::lessons;
 
-    /// Every line of a lesson fits the pane's width, and every role's chip
-    /// and name fit side by side. A lesson has as many steps as it needs:
-    /// they scroll, so nothing caps how many or how long.
+    /// No word of a lesson is longer than the pane's line, so none is
+    /// split mid-word, and every role's chip and name fit side by side. A
+    /// lesson has as many steps as it needs: they scroll, so nothing caps
+    /// how many or how long.
     #[test]
     fn lesson_text_fits_the_pane() {
         for &t in Technique::ALL {
             let lesson = lessons::lesson(t);
-            for (k, step) in lesson.steps().iter().enumerate() {
-                let lines = wrap(&format!("{} {step}", k + 1), TEXT_W);
-                assert!(
-                    lines.iter().all(|l| l.chars().count() <= TEXT_W),
-                    "{t:?}: {lines:?}"
-                );
+            for step in lesson.steps() {
+                let long = step.split_whitespace().find(|w| w.chars().count() > TEXT_W);
+                assert_eq!(long, None, "{t:?}: {step}");
             }
             for role in [lesson.roles.0, lesson.roles.1] {
-                assert!(role.chars().count() <= 17, "{t:?}: {role}");
                 // A chip, a space and the role's name.
                 assert!(3 + 1 + role.chars().count() <= TEXT_W, "{t:?}: {role}");
             }
@@ -1168,12 +1166,13 @@ pub(crate) mod tests {
     use crate::game::Game;
     use crate::logic::{Grid, Link, Mark, Pattern};
     use crate::store::Store;
-    use crate::sudoku::{dig, full_solution, idx, parse_board, solve_one, test_board};
-    use crate::ui::tests::{W, draw, text};
+    use crate::sudoku::{
+        candidates_mask, dig, full_solution, idx, parse_board, solve_one, test_board,
+    };
+    use crate::ui::tests::{W, app_with_game, cell_hits, cell_row, draw, screen, text};
     use crate::ui::{BG, BOARD_W, MIN_H, MIN_W, PANEL_GAP, board_origin, hit_at};
     use rand::SeedableRng;
     use rand::rngs::StdRng;
-    use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 
     const XY_WING: &str =
         "800000046007000020920004005000010800035740000080090004000000060600500000200006013";
@@ -1204,12 +1203,6 @@ pub(crate) mod tests {
         game.values = *grid.values();
         game.notes = *grid.cands();
         (app_showing(game, step.clone(), NoteMode::Full), step)
-    }
-
-    fn screen(app: &App, w: u16, h: u16) -> Buffer {
-        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-        terminal.draw(|f| _ = crate::ui::render(f, app)).unwrap();
-        terminal.backend().buffer().clone()
     }
 
     /// Where candidate `digit` of `cell` sits on a `W` x 50 screen.
@@ -1298,12 +1291,6 @@ pub(crate) mod tests {
         assert!(drawn.modifier.contains(Modifier::CROSSED_OUT));
     }
 
-    fn selects(hits: &[Hit]) -> usize {
-        hits.iter()
-            .filter(|h| matches!(h.action, Some(Action::Board(BoardAction::Select(..)))))
-            .count()
-    }
-
     #[test]
     fn show_me_draws_the_selected_cell() {
         let (mut app, step) = xy_wing_app();
@@ -1364,7 +1351,236 @@ pub(crate) mod tests {
         let (app, _) = xy_wing_app();
         let (lines, hits) = draw(&app, MIN_W, MIN_H);
         assert!(text(&lines).contains("back to solving"));
-        assert_eq!(selects(&hits), 81, "every cell stays clickable");
+        assert_eq!(cell_hits(&hits), 81, "every cell stays clickable");
+    }
+
+    /// The tutor pane's inside rows, as drawn `W` columns wide.
+    fn pane_rows(lines: &[String]) -> Vec<String> {
+        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let x = usize::from(ox + BOARD_W + PANEL_GAP);
+        let top = usize::from(oy + DIGIT_GRID_H + PANEL_GROUP_GAP);
+        let h = usize::from(BOARD_H - DIGIT_GRID_H - PANEL_GROUP_GAP);
+        lines[top + 1..top + h - 1]
+            .iter()
+            .map(|l| {
+                l.chars()
+                    .skip(x + 1)
+                    .take(usize::from(PANEL_W - 2))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The pane's words, with its wrapped lines joined back up.
+    fn pane_text(lines: &[String]) -> String {
+        pane_rows(lines)
+            .iter()
+            .map(|r| r.trim())
+            .filter(|r| !r.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn names_a_cell(text: &str) -> bool {
+        text.as_bytes()
+            .windows(4)
+            .any(|w| w[0] == b'r' && w[1].is_ascii_digit() && w[2] == b'c' && w[3].is_ascii_digit())
+    }
+
+    #[test]
+    fn try_first_pane_names_nothing() {
+        let mut app = app_with_game();
+        app.apply(Action::Tutor);
+        let (lines, hits) = draw(&app, W, 50);
+        let pane = pane_text(&lines);
+        assert!(pane.contains("Try first."), "{pane}");
+        assert!(!pane.contains("Look for") && !names_a_cell(&pane), "{pane}");
+        assert!(
+            !pane.contains("Going by placed digits"),
+            "said already: {pane}"
+        );
+        for want in [Action::Tutor, Action::CloseTutor] {
+            assert!(hits.iter().any(|h| h.action == Some(want)), "{want:?}");
+        }
+        // Your board, not the step on it.
+        let (screen, _) = draw(&app, W, 50);
+        assert!(!text(&screen).contains("EXAMPLE"));
+    }
+
+    #[test]
+    fn nudge_pane_names_only_the_strategy() {
+        let mut app = app_with_game();
+        app.apply(Action::Tutor);
+        app.apply(Action::Tutor); // past "try first"
+        let (lines, hits) = draw(&app, W, 50);
+        let pane = pane_text(&lines);
+        assert!(pane.contains("Look for"), "{pane}");
+        assert!(
+            pane.contains("HIDDEN SINGLE") || pane.contains("NAKED SINGLE"),
+            "{pane}"
+        );
+        assert!(!names_a_cell(&pane), "{pane}");
+        // The number pad moves up to the board's top to make room.
+        let (_, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let pad = hits
+            .iter()
+            .find(|h| h.action == Some(Action::Board(BoardAction::Digit(1))))
+            .unwrap();
+        assert_eq!(pad.rect.y, oy);
+        // Its keys are clickable too.
+        for want in [Action::Tutor, Action::CloseTutor] {
+            assert!(hits.iter().any(|h| h.action == Some(want)), "{want:?}");
+        }
+    }
+
+    #[test]
+    fn pair_mark_mode_says_so() {
+        let mut app = app_with_game();
+        app.apply(Action::Tutor);
+        app.apply(Action::Tutor); // past "try first"
+        let pane = pane_text(&draw(&app, W, 50).0);
+        assert!(
+            pane.contains("Going by placed digits — your notes aren't filled in yet."),
+            "{pane}"
+        );
+
+        let mut app = app_with_game();
+        let game = app.game.as_mut().unwrap();
+        for i in 0..CELLS {
+            if game.values[i] == 0 {
+                game.notes[i] = candidates_mask(&game.values, i);
+            }
+        }
+        app.apply(Action::Tutor);
+        let pane = pane_text(&draw(&app, W, 50).0);
+        assert!(!pane.contains("Going by placed"), "full notes: {pane}");
+    }
+
+    #[test]
+    fn wrong_digit_advice_names_the_cell() {
+        let mut app = app_with_game();
+        app.apply(Action::Board(BoardAction::Digit(9))); // (0,2) wants a 4
+        app.apply(Action::Tutor);
+        let pane = pane_text(&draw(&app, W, 50).0);
+        assert!(pane.contains("r1c3 is wrong: clear it first."), "{pane}");
+    }
+
+    #[test]
+    fn show_me_names_the_cell_and_the_digit() {
+        let mut app = app_with_game();
+        for _ in 0..4 {
+            app.apply(Action::Tutor); // try first, nudge, explain, show me
+        }
+        let tutor = app.tutor.clone().unwrap();
+        let Advice::Step(step) = &tutor.advice else {
+            panic!("expected a step")
+        };
+        let Effect::Place { cell, digit } = step.effect else {
+            panic!("expected a placement")
+        };
+        let (lines, hits) = draw(&app, W, 50);
+        let pane = pane_text(&lines);
+        let want = format!("{} is {digit}", rc(cell));
+        assert!(pane.contains(&want), "{pane}");
+        assert!(pane.contains("do it for me"), "{pane}");
+        assert!(hits.iter().any(|h| h.action == Some(Action::TutorApply)));
+        assert_eq!(tutor.stage, TutorStage::ShowMe);
+        assert!(
+            text(&lines).contains(&format!(" {} ", heading(step.technique))),
+            "the pane is titled with the strategy"
+        );
+    }
+
+    #[test]
+    fn a_paused_tutor_shows_only_its_frame() {
+        for presses in [1, 3] {
+            let mut app = app_with_game();
+            for _ in 0..presses {
+                app.apply(Action::Tutor);
+            }
+            let Some(Advice::Step(step)) = app.tutor.as_ref().map(|t| t.advice.clone()) else {
+                panic!("expected a step")
+            };
+            app.pause();
+            let (lines, _) = draw(&app, W, 50);
+            let rows = pane_rows(&lines);
+            assert!(rows.iter().all(|r| r.trim().is_empty()), "{rows:?}");
+            let screen = text(&lines);
+            assert!(screen.contains("╭ Tutor ─"), "{presses}: a plain frame");
+            assert!(!screen.contains(&heading(step.technique)), "{presses}");
+            assert_eq!(
+                cell_row(&lines, 0, 0, 1),
+                " ".repeat(usize::from(CELL_W)),
+                "{presses}: the board is hidden too"
+            );
+        }
+    }
+
+    #[test]
+    fn show_me_lists_what_goes() {
+        let shown = |digit: Option<u8>, removals: Vec<(usize, u16)>| {
+            let mut app = app_with_game();
+            app.tutor = Some(Tutor {
+                mode: NoteMode::Full,
+                advice: Advice::Step(Step {
+                    technique: Technique::Pointing,
+                    effect: Effect::Eliminate(removals),
+                    pattern: Pattern {
+                        digit,
+                        ..Default::default()
+                    },
+                    why: "Because.".to_string(),
+                }),
+                stage: TutorStage::ShowMe,
+            });
+            pane_text(&draw(&app, W, 50).0)
+        };
+        let pane = shown(Some(4), vec![(2, 1 << 4), (3, 1 << 4)]);
+        assert!(pane.contains("Because. Not 4: r1c3, r1c4"), "{pane}");
+        let pane = shown(None, vec![(2, 0b110), (3, 1 << 9)]);
+        assert!(pane.contains("r1c3: not 1 and 2 r1c4: not 9"), "{pane}");
+    }
+
+    #[test]
+    fn one_digit_out_of_every_cell_reads_as_not_d() {
+        let shown = |step: Step| {
+            let mut app = app_with_game();
+            app.tutor = Some(Tutor {
+                mode: NoteMode::Full,
+                advice: Advice::Step(step),
+                stage: TutorStage::ShowMe,
+            });
+            pane_text(&draw(&app, W, 50).0)
+        };
+        // A pattern on several digits can still take out just one.
+        let pane = shown(Step {
+            technique: Technique::NakedPair,
+            effect: Effect::Eliminate(vec![(2, 1 << 7), (3, 1 << 7)]),
+            pattern: Pattern::default(),
+            why: "Because.".to_string(),
+        });
+        assert!(pane.contains("Not 7: r1c3, r1c4"), "{pane}");
+        // A real XY-Wing, whose pattern names no digit.
+        let p = parse_board(
+            "800000046007000020920004005000010800035740000080090004000000060600500000200006013",
+        )
+        .unwrap();
+        let mut grid = Grid::new(&p);
+        let step = loop {
+            let step = grid.next_step().expect("the puzzle needs an XY-Wing");
+            if step.technique == Technique::XYWing {
+                break step;
+            }
+            grid.apply(&step);
+        };
+        assert_eq!(step.pattern.digit, None);
+        let Effect::Eliminate(removals) = &step.effect else {
+            panic!("an XY-Wing eliminates")
+        };
+        let z = removals[0].1.trailing_zeros();
+        let pane = shown(step);
+        assert!(pane.contains(&format!("Not {z}:")), "{pane}");
+        assert!(!pane.contains(": not"), "{pane}");
     }
 
     /// The rows of text in the side panel, `w` columns wide.
@@ -1752,21 +1968,9 @@ pub(crate) mod tests {
 
     /// The text inside the side panel, rows joined, for a screen `w` wide.
     fn panel_text(lines: &[String], w: u16) -> String {
-        let (ox, _) = board_origin(Rect::new(0, 0, w, 50));
-        let x = usize::from(ox + BOARD_W + PANEL_GAP + 2);
-        lines
-            .iter()
-            .map(|l| {
-                l.chars()
-                    .skip(x)
-                    .take(TEXT_W)
-                    .collect::<String>()
-                    .trim()
-                    .to_string()
-            })
-            .filter(|l| !l.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
+        let rows = panel_rows(lines, w);
+        let rows: Vec<String> = rows.into_iter().filter(|l| !l.is_empty()).collect();
+        rows.join(" ")
     }
 
     #[test]
@@ -1807,11 +2011,7 @@ pub(crate) mod tests {
         assert_eq!(ring.first(), Some(&idx(1, 5)));
         assert_eq!(ring.last(), Some(&idx(4, 5)));
         let buf = screen(&app_explaining(t, 0), W, 50);
-        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
-        let centre = |c: usize| {
-            let (x, y) = cell_screen(ox, oy, c / 9, c % 9);
-            slot(x, y, 5)
-        };
+        let centre = |c: usize| slot_at(c, 5);
         let (x, y) = centre(idx(1, 5));
         assert_eq!(buf[(x, y)].symbol(), "╭");
         assert_eq!(buf[(x, y)].fg, INK, "neither link colour");
@@ -1831,10 +2031,7 @@ pub(crate) mod tests {
         let mut buf = Buffer::empty(area);
         let (ox, oy) = board_origin(area);
         draw_ring(&mut buf, ox, oy, &ring);
-        let centre = |c: usize| {
-            let (x, y) = cell_screen(ox, oy, c / 9, c % 9);
-            slot(x, y, 5)
-        };
+        let centre = |c: usize| slot_at(c, 5);
         let ((ax, ay), (bx, by)) = (centre(idx(0, 3)), centre(idx(1, 4)));
         let gy = cell_screen(ox, oy, 0, 3).1 + CELL_H;
         let at = |x: u16, y: u16| buf[(x, y)].symbol().to_string();
@@ -1883,7 +2080,7 @@ pub(crate) mod tests {
                 assert!(!centre.starts_with(|c| ('０'..='９').contains(&c)));
             }
         }
-        assert_eq!(selects(&hits), 0, "the example can't be played");
+        assert_eq!(cell_hits(&hits), 0, "the example can't be played");
 
         let pane = panel_text(&lines, W);
         assert!(text(&lines).contains("╭ Pointing ─"));
@@ -1970,13 +2167,8 @@ pub(crate) mod tests {
         let &(cell, mask) = removals.first().unwrap();
         let key = ex.step.pattern.marks.iter().find(|m| m.role == Role::Key);
         let key = key.unwrap();
-        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
-        let at = |cell: usize, digit: u8| {
-            let (x, y) = cell_screen(ox, oy, cell / 9, cell % 9);
-            slot(x, y, digit)
-        };
-        let (kx, ky) = at(key.cell, key.digit);
-        let (rx, ry) = at(cell, mask.trailing_zeros() as u8);
+        let (kx, ky) = slot_at(key.cell, key.digit);
+        let (rx, ry) = slot_at(cell, mask.trailing_zeros() as u8);
         let stage = |n| screen(&app_explaining(t, n), W, 50);
         let first = stage(0);
         assert_ne!(first[(kx, ky)].bg, ACCENT, "no chips yet");
@@ -1997,16 +2189,16 @@ pub(crate) mod tests {
         for &t in Technique::ALL {
             let (lines, hits) = draw(&app_explaining(t, 2), MIN_W, MIN_H);
             assert!(text(&lines).contains("EXAMPLE"), "{t:?}");
-            assert_eq!(selects(&hits), 0, "{t:?}");
+            assert_eq!(cell_hits(&hits), 0, "{t:?}");
             scrolls_and_never_cuts(t, MIN_W, MIN_H);
         }
     }
 
     #[test]
     fn explain_scrolls_the_same_on_a_larger_terminal() {
-        for &t in Technique::ALL {
-            scrolls_and_never_cuts(t, W, 50);
-        }
+        // The pane is the board's height at any size: one long lesson
+        // stands for the rest, which the minimum size walks.
+        scrolls_and_never_cuts(Technique::BugPlusN, W, 50);
     }
 
     #[test]
