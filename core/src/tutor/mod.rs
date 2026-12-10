@@ -8,7 +8,7 @@ pub mod words;
 
 use crate::game::Game;
 use crate::logic::{Grid, Step};
-use crate::sudoku::{Board, CELLS, candidates_mask};
+use crate::sudoku::{Board, CELLS};
 
 /// How the player's notes are read, for the whole board at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,16 +33,11 @@ pub enum Advice {
 /// The board as the tutor reasons about it.
 pub fn read(values: &Board, notes: &[u16; CELLS]) -> (NoteMode, Grid) {
     let full = (0..CELLS).all(|i| values[i] != 0 || notes[i] != 0);
-    let cands = std::array::from_fn(|i| {
-        let open = candidates_mask(values, i);
-        if full { notes[i] & open } else { open }
-    });
-    let mode = if full {
-        NoteMode::Full
+    if full {
+        (NoteMode::Full, Grid::with_candidates(values, notes))
     } else {
-        NoteMode::PairMarks
-    };
-    (mode, Grid::with_candidates(values, &cands))
+        (NoteMode::PairMarks, Grid::new(values))
+    }
 }
 
 /// Check the board, then name the easiest next step.
@@ -66,25 +61,34 @@ pub fn consult(game: &Game) -> (NoteMode, Advice) {
     (mode, advice)
 }
 
+/// What the test modules here share.
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod testing {
     use crate::deal::Difficulty;
-    use crate::logic::{Effect, Technique};
-    use crate::sudoku::{parse_board, solve_one, test_board};
+    use crate::game::Game;
+    use crate::sudoku::{CELLS, candidates_mask, test_board};
 
-    fn test_game() -> Game {
+    pub(super) fn test_game() -> Game {
         let (p, s) = test_board();
         Game::new(Difficulty::Easy, p, s)
     }
 
-    fn full_notes(g: &mut Game) {
+    pub(super) fn full_notes(g: &mut Game) {
         for i in 0..CELLS {
             if g.values[i] == 0 {
                 g.notes[i] = candidates_mask(&g.values, i);
             }
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{full_notes, test_game};
+    use super::*;
+    use crate::deal::Difficulty;
+    use crate::logic::{Effect, Technique};
+    use crate::sudoku::{parse_board, solve_one};
 
     fn game_from(puzzle: &str) -> Game {
         let p = parse_board(puzzle).unwrap();

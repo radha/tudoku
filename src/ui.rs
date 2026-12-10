@@ -1177,10 +1177,10 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
 
     let labels_y = if header_h(area) > 2 { oy - 1 } else { oy };
     if let Some(step) = focus {
-        let cands = tutor::focus_cands(&game.values, &game.notes);
+        let (_, grid) = crate::tutor::read(&game.values, &game.notes);
         let view = tutor::FocusView {
             values: &game.values,
-            cands: &cands,
+            cands: grid.cands(),
             selected: Some(game.selected),
             step,
             stage: 2,

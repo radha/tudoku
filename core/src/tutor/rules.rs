@@ -61,23 +61,10 @@ pub fn is_stale(game: &Game, mode: NoteMode, advice: &Advice) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testing::{full_notes, test_game};
     use super::*;
-    use crate::deal::Difficulty;
     use crate::logic::{Grid, Pattern, Step, Technique};
-    use crate::sudoku::{candidates_mask, test_board};
-
-    fn game() -> Game {
-        let (p, s) = test_board();
-        Game::new(Difficulty::Easy, p, s)
-    }
-
-    fn full_notes(g: &mut Game) {
-        for i in 0..CELLS {
-            if g.values[i] == 0 {
-                g.notes[i] = candidates_mask(&g.values, i);
-            }
-        }
-    }
+    use crate::sudoku::test_board;
 
     fn eliminate() -> Advice {
         Advice::Step(Step {
@@ -128,14 +115,14 @@ mod tests {
 
     #[test]
     fn apply_stuck_places_in_selected_empty_cell_else_first_empty() {
-        let mut g = game();
+        let mut g = test_game();
         let given = (0..CELLS).find(|&i| g.values[i] != 0).unwrap();
         let first = (0..CELLS).find(|&i| g.values[i] == 0).unwrap();
         g.set_selected(given / 9, given % 9);
         assert!(apply(&mut g, NoteMode::PairMarks, &Advice::Stuck));
         assert_eq!(g.values[first], g.solution[first]);
 
-        let mut g = game();
+        let mut g = test_game();
         let other = (0..CELLS).filter(|&i| g.values[i] == 0).nth(4).unwrap();
         g.set_selected(other / 9, other % 9);
         assert!(apply(&mut g, NoteMode::PairMarks, &Advice::Stuck));
@@ -145,14 +132,14 @@ mod tests {
 
     #[test]
     fn apply_does_nothing_for_wrong_digit_or_notes() {
-        let mut g = game();
+        let mut g = test_game();
         assert!(!apply(&mut g, NoteMode::Full, &Advice::WrongDigit(2)));
         assert!(!apply(&mut g, NoteMode::Full, &Advice::WrongNotes(2)));
     }
 
     #[test]
     fn applying_stuck_does_nothing_on_a_paused_game_and_says_so() {
-        let mut g = game();
+        let mut g = test_game();
         g.set_paused(true);
         let before = g.values;
         assert!(!apply(&mut g, NoteMode::Full, &Advice::Stuck));
@@ -165,7 +152,7 @@ mod tests {
 
     #[test]
     fn stale_when_board_changes_the_advice() {
-        let mut g = game();
+        let mut g = test_game();
         full_notes(&mut g);
         let (mode, advice) = consult(&g);
         assert!(!is_stale(&g, mode, &advice));

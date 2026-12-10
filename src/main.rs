@@ -558,7 +558,11 @@ fn find_examples(args: &[String]) {
             })
             .collect()
     };
-    for line in tutor::examples::find_examples(&wanted, 7, puzzles) {
+    let (lines, missing) = tutor::examples::find_examples(&wanted, 7, puzzles);
+    for t in missing {
+        eprintln!("no example found for {}", t.name());
+    }
+    for line in lines {
         println!("{line}");
     }
 }

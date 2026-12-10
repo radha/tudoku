@@ -77,7 +77,7 @@ pub struct LegendEntry {
     pub kind: LegendKind,
     /// Bit d is digit d.
     pub digits: u16,
-    pub label: String,
+    pub label: &'static str,
 }
 
 /// What the example's colours mean: each role the strategy marks, the
@@ -98,7 +98,7 @@ pub fn legend(lesson: &Lesson, step: &Step) -> Vec<LegendEntry> {
             entries.push(LegendEntry {
                 kind,
                 digits,
-                label: name.to_string(),
+                label: name,
             });
         }
     }
@@ -106,19 +106,19 @@ pub fn legend(lesson: &Lesson, step: &Step) -> Vec<LegendEntry> {
         entries.push(LegendEntry {
             kind: LegendKind::RulesOut,
             digits: 1 << d,
-            label: "rules cells out".to_string(),
+            label: "rules cells out",
         });
     }
     match &step.effect {
         Effect::Place { digit, .. } => entries.push(LegendEntry {
             kind: LegendKind::Placed,
             digits: 1 << digit,
-            label: "placed".to_string(),
+            label: "placed",
         }),
         Effect::Eliminate(removals) => entries.push(LegendEntry {
             kind: LegendKind::Removed,
             digits: removals.iter().fold(0, |all, &(_, mask)| all | mask),
-            label: "removed".to_string(),
+            label: "removed",
         }),
     }
     entries

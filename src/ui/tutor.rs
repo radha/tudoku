@@ -20,7 +20,7 @@ use super::{
 };
 use crate::app::{Action, EXAMPLE_STAGES, Scroll, Tutor, TutorStage};
 use crate::logic::{Effect, LinkKind, Role, Step, Technique};
-use crate::sudoku::{Board, CELLS, HOUSES, candidates_mask};
+use crate::sudoku::{Board, CELLS, HOUSES};
 use crate::tutor::examples::Example;
 use crate::tutor::lessons::{Lesson, lesson};
 use crate::tutor::words::{self, EffectText, LegendKind};
@@ -625,7 +625,7 @@ fn legend(lines: &mut Vec<Line<'static>>, lesson: &Lesson, step: &Step) {
                     VIOLET
                 };
                 let c = vec![Span::styled(format!(" {digits} "), chip(fill))];
-                chip_line(lines, c, &entry.label);
+                chip_line(lines, c, entry.label);
             }
             LegendKind::RulesOut => lines.push(Line::from(vec![
                 Span::styled(
@@ -645,7 +645,7 @@ fn legend(lines: &mut Vec<Line<'static>>, lesson: &Lesson, step: &Step) {
                     Span::styled(digits, red.add_modifier(Modifier::CROSSED_OUT)),
                     Span::styled(" ", red),
                 ];
-                chip_line(lines, c, &entry.label);
+                chip_line(lines, c, entry.label);
             }
         }
     }
@@ -747,20 +747,6 @@ pub(super) struct FocusView<'a> {
     pub stage: u8,
     /// The heavy grid lines: `GRID_BOX` for your game, `VIOLET` for an example.
     pub frame: Color,
-}
-
-/// The candidates the tutor reasons from on this board, as
-/// `tutor::read(values, notes).1.cands()` gives them, with one scan of each
-/// empty cell's peers instead of two for every cell.
-pub(super) fn focus_cands(values: &Board, notes: &[u16; CELLS]) -> [u16; CELLS] {
-    let full = (0..CELLS).all(|i| values[i] != 0 || notes[i] != 0);
-    std::array::from_fn(|i| {
-        if values[i] != 0 {
-            return 0;
-        }
-        let open = candidates_mask(values, i);
-        if full { notes[i] & open } else { open }
-    })
 }
 
 /// Where candidate `digit` sits in the cell whose interior starts at `(x, y)`.
@@ -1406,28 +1392,6 @@ pub(crate) mod tests {
         hits.iter()
             .filter(|h| matches!(h.action, Some(Action::Board(BoardAction::Select(..)))))
             .count()
-    }
-
-    #[test]
-    fn focus_cands_are_what_the_tutor_reads() {
-        let (p, s) = test_board();
-        let mut game = Game::new(Difficulty::Easy, p, s);
-        let same = |game: &Game| {
-            assert_eq!(
-                focus_cands(&game.values, &game.notes),
-                *crate::tutor::read(&game.values, &game.notes).1.cands()
-            );
-        };
-        same(&game);
-        for i in 0..CELLS {
-            if game.values[i] == 0 {
-                game.notes[i] = crate::sudoku::candidates_mask(&game.values, i);
-            }
-        }
-        same(&game);
-        let i = (0..CELLS).find(|&i| game.values[i] == 0).unwrap();
-        game.notes[i] &= game.notes[i] - 1;
-        same(&game);
     }
 
     #[test]

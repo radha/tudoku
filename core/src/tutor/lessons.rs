@@ -820,8 +820,8 @@ pub fn gist(t: Technique) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::logic::Role;
     use crate::tutor::examples::example;
+    use crate::tutor::examples::shows_every_chip;
 
     /// The longest gist: it shares the map's gist line with the name.
     const GIST_MAX: usize = 60;
@@ -981,20 +981,10 @@ mod tests {
     }
 
     #[test]
-    fn every_technique_has_a_worked_example() {
-        for &t in Technique::ALL {
-            assert!(example(t).is_some(), "{t:?}");
-        }
-    }
-
-    #[test]
     fn the_legend_names_the_chips_the_example_draws() {
         for &t in Technique::ALL {
-            let roles = lesson(t).roles;
             let step = example(t).unwrap_or_else(|| panic!("{t:?}")).step;
-            let has = |role| step.pattern.marks.iter().any(|m| m.role == role);
-            assert_eq!(!roles.0.is_empty(), has(Role::Key), "{t:?}: key chips");
-            assert_eq!(!roles.1.is_empty(), has(Role::Other), "{t:?}: other chips");
+            assert!(shows_every_chip(&step), "{t:?}");
         }
     }
 }

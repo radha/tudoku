@@ -72,10 +72,10 @@ fn parse(line: &str) -> Option<Example> {
 /// Whether `step` marks a chip for each role its lesson's legend names,
 /// and none for a role the legend leaves out: a worked example must, or
 /// its legend names something the board doesn't show.
-fn shows_every_chip(step: &Step) -> bool {
+pub(crate) fn shows_every_chip(step: &Step) -> bool {
     let roles = lesson(step.technique).roles;
     let has = |role| step.pattern.marks.iter().any(|m| m.role == role);
-    !roles.0.is_empty() == has(Role::Key) && !roles.1.is_empty() == has(Role::Other)
+    roles.0.is_empty() != has(Role::Key) && roles.1.is_empty() != has(Role::Other)
 }
 
 /// The `examples.txt` line for `t` on `grid`.
@@ -90,7 +90,8 @@ fn line(t: Technique, grid: &Grid) -> String {
 }
 
 /// Search dealt puzzles for a worked example of each `wanted` technique,
-/// as lines for `examples.txt`, and name the ones not found on stderr.
+/// as lines for `examples.txt`, and the techniques with none found, each
+/// once.
 ///
 /// Every state of every solve where a technique is the easiest step is a
 /// candidate; the best marks the fewest candidates, then has the fewest
@@ -98,7 +99,11 @@ fn line(t: Technique, grid: &Grid) -> String {
 /// where the tutor itself would name the technique count: a pattern an
 /// easier one would catch first is often just smaller ones side by side,
 /// like a hidden pair and a hidden single passing for a hidden triple.
-pub fn find_examples(wanted: &[Technique], seed: u64, max_puzzles: usize) -> Vec<String> {
+pub fn find_examples(
+    wanted: &[Technique],
+    seed: u64,
+    max_puzzles: usize,
+) -> (Vec<String>, Vec<Technique>) {
     let mut rng = StdRng::seed_from_u64(seed);
     let mut seen = vec![0; wanted.len()];
     // (rank, line) of the best candidate so far.
@@ -127,13 +132,15 @@ pub fn find_examples(wanted: &[Technique], seed: u64, max_puzzles: usize) -> Vec
         }
     }
     let mut lines = Vec::new();
+    let mut missing = Vec::new();
     for (&t, best) in wanted.iter().zip(best) {
         match best {
             Some((_, line)) => lines.push(line),
-            None => eprintln!("no example found for {}", t.name()),
+            None if !missing.contains(&t) => missing.push(t),
+            None => {}
         }
     }
-    lines
+    (lines, missing)
 }
 
 #[cfg(test)]
@@ -160,7 +167,7 @@ mod tests {
 
     #[test]
     fn found_examples_draw_every_legend_chip() {
-        let lines = find_examples(&[Technique::Medusa], 7, 3000);
+        let (lines, _) = find_examples(&[Technique::Medusa], 7, 3000);
         let [line] = &lines[..] else {
             panic!("expected one line, got {lines:?}")
         };
@@ -217,15 +224,8 @@ mod tests {
     }
 
     #[test]
-    fn find_examples_finds_a_common_technique() {
-        let lines = find_examples(&[Technique::Pointing], 7, 200);
-        assert_eq!(lines.len(), 1);
-        assert!(lines[0].starts_with("pointing|"));
-    }
-
-    #[test]
     fn found_examples_read_back_as_the_same_step() {
-        let lines = find_examples(&[Technique::Pointing], 7, 200);
+        let (lines, _) = find_examples(&[Technique::Pointing], 7, 200);
         let [line] = &lines[..] else {
             panic!("expected one line, got {lines:?}")
         };
