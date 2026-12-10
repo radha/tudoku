@@ -24,7 +24,6 @@ use crate::library::{self, Library};
 use crate::logic::Technique;
 use crate::store::{Stats, Store};
 use crate::sudoku::{col_of, row_of};
-use crate::tutor::examples::{self, Example};
 use crate::tutor::{self, Advice, NoteMode, rules};
 use crate::ui::{self, tutor::StepsView};
 
@@ -230,10 +229,6 @@ pub struct App {
     /// The techniques library, while it is on screen instead of the title
     /// menu. Only reachable from the title menu.
     pub library: Option<Library>,
-    /// The worked example on screen, if any: the tutor's while it
-    /// explains, or the library lesson's. One slot, kept in step by
-    /// [`App::sync_example`], so drawing never parses it again.
-    pub example: Option<Example>,
     /// How many rows the lesson's steps are scrolled beside the example,
     /// or the text of the step the tutor shows.
     pub lesson_scroll: usize,
@@ -298,7 +293,6 @@ impl App {
             new_best: false,
             tutor: None,
             library: None,
-            example: None,
             lesson_scroll: 0,
             store,
             last_saved: Instant::now(),
@@ -530,7 +524,6 @@ impl App {
             Action::ScrollLesson(scroll) => self.scroll_lesson(scroll),
             Action::Practise => self.practise(),
         }
-        self.sync_example();
         self.follow_lesson(lesson_before);
         false
     }
@@ -538,7 +531,7 @@ impl App {
     /// The technique whose worked example is on screen, if one is, and
     /// the example's stage: the tutor's while it explains, or the library
     /// lesson's.
-    fn lesson_shown(&self) -> Option<(Technique, u8)> {
+    pub(crate) fn lesson_shown(&self) -> Option<(Technique, u8)> {
         match (&self.tutor, self.library) {
             (
                 Some(Tutor {
@@ -554,15 +547,9 @@ impl App {
     }
 
     /// The lesson beside the example on screen, as its pane lays it out.
-    fn steps_view(&self) -> Option<StepsView> {
-        let (t, _) = self.lesson_shown()?;
-        let ex = self.example.as_ref().filter(|ex| ex.step.technique == t)?;
-        let keys = if self.library.is_some() {
-            ui::tutor::LIBRARY_KEY_ROWS
-        } else {
-            ui::tutor::EXPLAIN_KEY_ROWS
-        };
-        Some(ui::tutor::steps_view(ex, keys))
+    fn steps_view(&self) -> Option<&'static StepsView> {
+        self.lesson_shown()
+            .and_then(|(t, _)| ui::tutor::steps_view(t, self.library.is_some()))
     }
 
     /// PgUp, PgDn, Home, End and the wheel: scroll the lesson's steps, or
@@ -603,17 +590,6 @@ impl App {
                 }
             }
             _ => self.lesson_scroll = 0,
-        }
-    }
-
-    /// Fill the example slot for what is on screen, replace it when the
-    /// technique changes, and empty it when no example is showing. Called
-    /// after every change to the tutor or the library; code that sets
-    /// those fields directly must call it too.
-    pub fn sync_example(&mut self) {
-        let wanted = self.lesson_shown().map(|(t, _)| t);
-        if self.example.as_ref().map(|e| e.step.technique) != wanted {
-            self.example = wanted.and_then(examples::example);
         }
     }
 
@@ -1108,7 +1084,6 @@ impl App {
         self.practising = None;
         self.new_best = false;
         self.overlays.clear();
-        self.sync_example();
         // A failure told on the game just replaced went with it.
         self.storage_failing = false;
         self.save();
@@ -1126,6 +1101,7 @@ mod tests {
     use crate::logic::{Effect, Grid, Step};
     use crate::store::Store;
     use crate::sudoku::{Board, CELLS, idx, parse_board, solve_one, test_board};
+    use crate::tutor::examples;
     use crate::ui::tutor::tests::long_step_app;
     use crate::ui::{self, hit_at};
     use ratatui::{Terminal, backend::TestBackend, layout::Rect};
@@ -1708,25 +1684,25 @@ mod tests {
     }
 
     #[test]
-    fn the_example_slot_follows_the_tutor_and_the_library() {
+    fn the_example_shown_follows_the_tutor_and_the_library() {
+        let kept = |app: &App| app.lesson_shown().map(|(t, _)| t);
         let mut app = app_with_game(Difficulty::Easy);
-        assert!(app.example.is_none());
+        assert!(kept(&app).is_none());
         open_tutor(&mut app);
-        assert!(app.example.is_none(), "a nudge shows no example");
+        assert!(kept(&app).is_none(), "a nudge shows no example");
         key(&mut app, KeyCode::Char('t'));
         let Some(Advice::Step(step)) = app.tutor.as_ref().map(|t| t.advice.clone()) else {
             panic!("a step")
         };
-        let held = app.example.as_ref().expect("explaining");
-        assert_eq!(held.step.technique, step.technique);
+        let held = kept(&app).expect("explaining");
+        assert_eq!(held, step.technique);
         key(&mut app, KeyCode::Char('t'));
-        assert!(app.example.is_none(), "show me is on the board");
+        assert!(kept(&app).is_none(), "show me is on the board");
 
         let mut app = title();
         app.apply(Action::OpenLibrary);
-        assert!(app.example.is_none(), "the map has none");
+        assert!(kept(&app).is_none(), "the map has none");
         app.apply(Action::LibraryOpen(Technique::Skyscraper));
-        let kept = |app: &App| app.example.as_ref().map(|e| e.step.technique);
         assert_eq!(kept(&app), Some(Technique::Skyscraper));
         app.apply(Action::LibraryTurn(1));
         assert_eq!(kept(&app), Some(Technique::TwoStringKite), "turned");
@@ -2639,7 +2615,7 @@ mod tests {
     fn nudge_to(app: &mut App, t: Technique) {
         app.tutor = Some(Tutor {
             mode: NoteMode::Full,
-            advice: Advice::Step(examples::example(t).unwrap().step),
+            advice: Advice::Step(examples::example(t).unwrap().step.clone()),
             stage: TutorStage::Nudge,
         });
     }

@@ -2,6 +2,8 @@
 //! make the strategy stand out. They are picked ahead of time by
 //! `tudoku --find-examples` and kept in `examples.txt`.
 
+use std::sync::OnceLock;
+
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
@@ -24,18 +26,24 @@ pub struct Example {
     pub step: Step,
 }
 
-/// The worked example for `t`, if one has been found. Callers that draw
-/// it every frame should keep the result rather than ask again.
-pub fn example(t: Technique) -> Option<Example> {
-    let name = t.name();
-    EXAMPLES
-        .lines()
-        .filter(|line| {
-            line.split('|')
-                .next()
-                .is_some_and(|field| field.eq_ignore_ascii_case(name))
+/// The worked example for `t`, if one has been found: read from
+/// `examples.txt` the first time it is asked for, and kept.
+pub fn example(t: Technique) -> Option<&'static Example> {
+    static READ: [OnceLock<Option<Example>>; Technique::ALL.len()] =
+        [const { OnceLock::new() }; Technique::ALL.len()];
+    READ[t as usize]
+        .get_or_init(|| {
+            let name = t.name();
+            EXAMPLES
+                .lines()
+                .filter(|line| {
+                    line.split('|')
+                        .next()
+                        .is_some_and(|field| field.eq_ignore_ascii_case(name))
+                })
+                .find_map(parse)
         })
-        .find_map(parse)
+        .as_ref()
 }
 
 /// An example from its line, if the line is well formed and the board
@@ -180,7 +188,7 @@ mod tests {
     fn only_the_bugs_show_every_note_and_only_a_loop_is_drawn_round() {
         let sees = |a: usize, b: usize| sudoku::peers(a).any(|p| p == b);
         for &t in Technique::ALL {
-            let p = example(t).unwrap_or_else(|| panic!("{t:?}")).step.pattern;
+            let p = &example(t).unwrap_or_else(|| panic!("{t:?}")).step.pattern;
             let bug = matches!(t, Technique::BugPlusOne | Technique::BugPlusN);
             assert_eq!(p.all_notes, bug, "{t:?}");
             if t == Technique::UniqueLoop {
@@ -207,6 +215,21 @@ mod tests {
             let next = grid.next_step().unwrap_or_else(|| panic!("{t:?}"));
             // And it is the step the tutor itself would name there.
             assert_eq!(next, e.step, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn an_example_is_built_once() {
+        // Asked for twice, once from another thread, it is the same one.
+        let all = || {
+            let get = |&t| example(t).unwrap_or_else(|| panic!("{t:?}"));
+            Technique::ALL.iter().map(get).collect::<Vec<_>>()
+        };
+        let there = std::thread::spawn(all);
+        let here = all();
+        let there = there.join().unwrap();
+        for ((t, a), b) in Technique::ALL.iter().zip(here).zip(there) {
+            assert!(std::ptr::eq(a, b), "{t:?}");
         }
     }
 

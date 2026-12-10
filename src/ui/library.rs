@@ -10,7 +10,7 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use super::tutor::{LIBRARY_KEYS, explain_header, heading};
+use super::tutor::{explain_header, heading};
 use super::{
     ACCENT, BG, BRIGHT, GREEN, Hit, INK, LINE, MUTED, SEL_BG, board_origin, draw_explain,
     layout_top, popup, push_hit,
@@ -19,7 +19,7 @@ use crate::app::Action;
 use crate::deal::{Difficulty, level_of};
 use crate::library::{Library, column, place};
 use crate::logic::Technique;
-use crate::tutor::examples::Example;
+use crate::tutor::examples::example;
 use crate::tutor::lessons::gist;
 
 /// The map's popup: the indent, five columns but the last one's trailing
@@ -38,20 +38,20 @@ const NAMES_Y: u16 = 4;
 /// rows; the last column's trailing gap is what gives way.
 const INDENT: &str = " ";
 
-/// Draw the library: the map, or a lesson beside its `example`, with the
-/// steps scrolled as far as it says. A map `covered` by a popup keeps
-/// only its header: the rest would just peek out around it.
+/// Draw the library: the map, or a lesson beside its worked example, with
+/// the steps scrolled `scroll` rows. A map `covered` by a popup keeps only
+/// its header: the rest would just peek out around it.
 pub(super) fn draw_library(
     frame: &mut Frame,
     area: Rect,
     library: Library,
-    example: Option<(&Example, usize)>,
+    scroll: usize,
     covered: bool,
     hits: &mut Vec<Hit>,
 ) {
     match library {
-        Library::Lesson { at, stage } => match example.filter(|(e, _)| e.step.technique == at) {
-            Some((ex, scroll)) => {
+        Library::Lesson { at, stage } => match example(at) {
+            Some(ex) => {
                 let rest = format!(
                     "  {} · {} of {}",
                     level_of(at).name(),
@@ -60,15 +60,7 @@ pub(super) fn draw_library(
                 );
                 let top = badges(Span::styled(rest, Style::default().fg(MUTED)));
                 let header = (top, explain_header(at, stage).1);
-                draw_explain(
-                    frame,
-                    area,
-                    header,
-                    ex,
-                    (stage, scroll),
-                    &LIBRARY_KEYS,
-                    hits,
-                );
+                draw_explain(frame, area, header, ex, (stage, scroll), true, hits);
             }
             None => draw_map(frame, area, at, covered, hits),
         },
@@ -206,7 +198,6 @@ mod tests {
     fn reading(library: Library) -> App {
         let mut app = App::new(Store::none());
         app.library = Some(library);
-        app.sync_example();
         app
     }
 

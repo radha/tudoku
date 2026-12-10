@@ -1155,16 +1155,13 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
         _ => None,
     });
     let example = step.and_then(|(step, stage)| match stage {
-        TutorStage::Explain { stage } => {
-            let ex = app.example.as_ref()?;
-            (ex.step.technique == step.technique).then_some((ex, stage))
-        }
+        TutorStage::Explain { stage } => Some((examples::example(step.technique)?, stage)),
         _ => None,
     });
     if let Some((ex, stage)) = example {
         let header = tutor::explain_header(ex.step.technique, stage);
         let at = (stage, app.lesson_scroll);
-        draw_explain(frame, area, header, ex, at, &tutor::EXPLAIN_KEYS, hits);
+        draw_explain(frame, area, header, ex, at, false, hits);
         return;
     }
     let focus = step
@@ -1294,19 +1291,28 @@ fn lesson_pane(area: Rect) -> Rect {
     Rect::new(ox + BOARD_W + PANEL_GAP, oy, PANEL_W, BOARD_H)
 }
 
-/// The tutor's explain screen: `header`, the worked example at `stage` in
-/// place of a board, the lesson beside it, its steps scrolled `scroll`
-/// rows, with `keys` and the scroll keys when the steps scroll, and the
-/// same keys under it.
+/// The tutor's explain screen, or a `library` lesson: `header`, the worked
+/// example at `stage` in place of a board, the lesson beside it, its steps
+/// scrolled `scroll` rows, with the tutor's or the library's keys and the
+/// scroll keys when the steps scroll, and the same keys under it.
 fn draw_explain(
     frame: &mut Frame,
     area: Rect,
     header: (Line<'static>, Line<'static>),
     example: &examples::Example,
     (stage, scroll): (u8, usize),
-    keys: &[tutor::Key],
+    library: bool,
     hits: &mut Vec<Hit>,
 ) {
+    let t = example.step.technique;
+    let Some(steps) = tutor::steps_view(t, library) else {
+        return;
+    };
+    let keys: &[tutor::Key] = if library {
+        &tutor::LIBRARY_KEYS
+    } else {
+        &tutor::EXPLAIN_KEYS
+    };
     let (ox, oy) = board_origin(area);
     draw_header(frame, area, header);
     // A sample board: nothing on it is selected or can be clicked, since
@@ -1321,10 +1327,9 @@ fn draw_explain(
         frame: VIOLET,
     };
     tutor::draw_focus_board(frame, ox, oy, labels_y, &view);
-    let steps = tutor::steps_view(example, keys.len());
     let keys = tutor::lesson_keys(keys, steps.scrolls());
     let pane = lesson_pane(area);
-    tutor::draw_lesson(frame, pane, example, &steps, (stage, scroll), &keys, hits);
+    tutor::draw_lesson(frame, pane, t, steps, (stage, scroll), &keys, hits);
     let pairs: Vec<(&str, &str)> = keys.iter().map(|k| (k.key, k.what)).collect();
     draw_footer(frame, area, &pairs);
 }
@@ -1350,8 +1355,7 @@ pub fn render(frame: &mut Frame, app: &App) -> Vec<Hit> {
         (Some(game), _) => draw_game(frame, area, app, game, &mut hits),
         (None, Some(shown)) => {
             let covered = !app.overlays.is_empty();
-            let example = app.example.as_ref().map(|ex| (ex, app.lesson_scroll));
-            library::draw_library(frame, area, shown, example, covered, &mut hits);
+            library::draw_library(frame, area, shown, app.lesson_scroll, covered, &mut hits);
         }
         (None, None) => draw_title(frame, area, app, &mut hits),
     }
@@ -2350,7 +2354,6 @@ mod tests {
         let reading = |library| {
             let mut app = App::new(Store::none());
             app.library = Some(library);
-            app.sync_example();
             app
         };
         show(

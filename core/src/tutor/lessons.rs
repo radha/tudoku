@@ -983,8 +983,8 @@ mod tests {
     #[test]
     fn the_legend_names_the_chips_the_example_draws() {
         for &t in Technique::ALL {
-            let step = example(t).unwrap_or_else(|| panic!("{t:?}")).step;
-            assert!(shows_every_chip(&step), "{t:?}");
+            let step = &example(t).unwrap_or_else(|| panic!("{t:?}")).step;
+            assert!(shows_every_chip(step), "{t:?}");
         }
     }
 }

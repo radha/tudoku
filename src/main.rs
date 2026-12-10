@@ -460,7 +460,7 @@ impl Shown {
 /// shows the example only while the game is not paused; paused, the normal
 /// header is drawn again.
 fn header_hidden(app: &App, g: &Game) -> bool {
-    app.example.is_some() && !g.paused
+    app.lesson_shown().is_some() && !g.paused
 }
 
 fn running(g: &Game) -> bool {
