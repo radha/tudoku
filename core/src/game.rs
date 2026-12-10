@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::deal::Difficulty;
 use crate::logic::{Effect, Step};
 use crate::sudoku::{
-    ALL_DIGITS, Board, CELLS, col_of, format_board, idx, is_unique, parse_board, peers, row_of,
-    solve_one,
+    ALL_DIGITS, Board, CELLS, col_of, format_board, idx, is_unique, is_valid_solution, parse_board,
+    peers, row_of, solve_one,
 };
 use crate::tutor::NoteMode;
 
@@ -435,11 +435,13 @@ impl Game {
     }
 
     /// Place the right digit in `cell`, as the tutor's "put it in for me".
-    pub fn place_answer(&mut self, cell: usize) {
+    /// False if the game is paused or finished, so nothing was placed.
+    pub fn place_answer(&mut self, cell: usize) -> bool {
         if self.completed || self.paused {
-            return;
+            return false;
         }
         self.place_correct(cell, self.solution[cell]);
+        true
     }
 
     fn place_correct(&mut self, cell: usize, digit: u8) {
@@ -552,7 +554,8 @@ impl Game {
         let puzzle = board("puzzle", &s.puzzle)?;
         let solution = board("solution", &s.solution)?;
         let values = board("values", &s.values)?;
-        let consistent = is_unique(&puzzle)
+        let consistent = is_valid_solution(&solution)
+            && is_unique(&puzzle)
             && solve_one(&puzzle) == Some(solution)
             && (0..CELLS).all(|i| puzzle[i] == 0 || values[i] == puzzle[i])
             && values != solution
@@ -673,6 +676,17 @@ mod tests {
             let back = Game::restore(serde_json::from_value(v).unwrap()).unwrap();
             assert_eq!(back.difficulty, new, "{old}");
         }
+    }
+
+    #[test]
+    fn a_save_with_clashing_givens_is_refused() {
+        let (_, mut solution) = test_board();
+        // Two 3s in row 1, column 1 and box 1.
+        solution[0] = 3;
+        let mut puzzle = solution;
+        puzzle[CELLS - 1] = 0;
+        let saved = Game::new(Difficulty::Easy, puzzle, solution).snapshot();
+        assert!(Game::restore(saved).is_err());
     }
 
     #[test]

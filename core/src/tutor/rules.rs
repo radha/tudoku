@@ -47,10 +47,7 @@ pub fn apply(game: &mut Game, mode: NoteMode, advice: &Advice) -> bool {
             } else {
                 (0..CELLS).find(|&i| game.values[i] == 0)
             };
-            if let Some(cell) = open {
-                game.place_answer(cell);
-            }
-            true
+            open.is_some_and(|cell| game.place_answer(cell))
         }
         Advice::WrongDigit(_) | Advice::WrongNotes(_) => false,
     }
@@ -151,6 +148,19 @@ mod tests {
         let mut g = game();
         assert!(!apply(&mut g, NoteMode::Full, &Advice::WrongDigit(2)));
         assert!(!apply(&mut g, NoteMode::Full, &Advice::WrongNotes(2)));
+    }
+
+    #[test]
+    fn applying_stuck_does_nothing_on_a_paused_game_and_says_so() {
+        let mut g = game();
+        g.set_paused(true);
+        let before = g.values;
+        assert!(!apply(&mut g, NoteMode::Full, &Advice::Stuck));
+        assert_eq!(g.values, before);
+        g.set_paused(false);
+        assert!(apply(&mut g, NoteMode::Full, &Advice::Stuck));
+        let filled = (0..CELLS).filter(|&i| g.values[i] != before[i]).count();
+        assert_eq!(filled, 1);
     }
 
     #[test]
