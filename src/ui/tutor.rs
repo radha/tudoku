@@ -73,8 +73,7 @@ pub(super) fn heading(t: Technique) -> String {
     let mut chars = t.name().chars();
     chars
         .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
+        .map_or_default(|first| first.to_uppercase().chain(chars).collect())
 }
 
 /// `text`, wrapped to the pane, in `style`.
@@ -967,7 +966,9 @@ fn draw_ring(buf: &mut Buffer, ox: u16, oy: u16, ring: &[usize]) {
             ways[next].push(across(bx, ax));
             continue;
         }
-        if ax != bx {
+        if ax == bx {
+            between(ay, by).for_each(|y| line(ax, y, '│'));
+        } else {
             let (_, top) = cell_screen(ox, oy, ring[k] / 9, ring[k] % 9);
             let gy = if by > ay { top + CELL_H } else { top - 1 };
             between(ay, gy).for_each(|y| line(ax, y, '│'));
@@ -975,8 +976,6 @@ fn draw_ring(buf: &mut Buffer, ox: u16, oy: u16, ring: &[usize]) {
             between(ax, bx).for_each(|x| line(x, gy, '─'));
             line(bx, gy, ring_glyph(across(bx, ax), upright(gy, by)));
             between(gy, by).for_each(|y| line(bx, y, '│'));
-        } else {
-            between(ay, by).for_each(|y| line(ax, y, '│'));
         }
         ways[k].push(upright(ay, by));
         ways[next].push(upright(by, ay));
@@ -1635,7 +1634,7 @@ pub(crate) mod tests {
             );
             assert!(rows.iter().any(|r| r == "Esc  back to solving"), "{t:?}");
             read.truncate(at);
-            read.extend_from_slice(&rows[1..1 + view.window]);
+            read.extend_from_slice(&rows[1..=view.window]);
         }
         let effect = effect_text(step);
         assert!(

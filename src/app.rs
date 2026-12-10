@@ -1031,7 +1031,7 @@ impl App {
         if !self.overlays.is_empty() || self.game.is_some() {
             return;
         }
-        let (Some(Library::Map { at }) | Some(Library::Lesson { at, .. })) = self.library else {
+        let Some(Library::Map { at } | Library::Lesson { at, .. }) = self.library else {
             return;
         };
         if self.at_stake().is_some() {

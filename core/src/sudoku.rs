@@ -321,7 +321,7 @@ mod propagate {
             queue.len -= 1;
             let i = usize::from(queue.cells[queue.len]);
             let m = s.cands[i];
-            if m != 0 && m & (m - 1) == 0 && !assign(s, queue, i, m.trailing_zeros() as u8) {
+            if m.is_power_of_two() && !assign(s, queue, i, m.trailing_zeros() as u8) {
                 return false;
             }
         }
@@ -334,7 +334,7 @@ mod propagate {
     fn settle(s: &mut State) -> bool {
         let mut queue = Queue::new();
         for (i, &m) in s.cands.iter().enumerate() {
-            if m != 0 && m & (m - 1) == 0 {
+            if m.is_power_of_two() {
                 queue.push(i);
             }
         }
