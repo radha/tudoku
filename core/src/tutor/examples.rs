@@ -29,7 +29,7 @@ pub struct Example {
 /// The worked example for `t`, if one has been found: read from
 /// `examples.txt` the first time it is asked for, and kept.
 pub fn example(t: Technique) -> Option<&'static Example> {
-    static READ: [OnceLock<Option<Example>>; Technique::ALL.len()] =
+    static READ: [OnceLock<Option<Box<Example>>>; Technique::ALL.len()] =
         [const { OnceLock::new() }; Technique::ALL.len()];
     READ[t as usize]
         .get_or_init(|| {
@@ -42,8 +42,9 @@ pub fn example(t: Technique) -> Option<&'static Example> {
                         .is_some_and(|field| field.eq_ignore_ascii_case(name))
                 })
                 .find_map(parse)
+                .map(Box::new)
         })
-        .as_ref()
+        .as_deref()
 }
 
 /// An example from its line, if the line is well formed and the board

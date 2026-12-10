@@ -464,7 +464,7 @@ impl StepsView {
 /// the first time it is asked for, and kept. None if `t` has no worked
 /// example.
 pub(crate) fn steps_view(t: Technique, library: bool) -> Option<&'static StepsView> {
-    static LAID_OUT: [[OnceLock<Option<StepsView>>; 2]; Technique::ALL.len()] =
+    static LAID_OUT: [[OnceLock<Option<Box<StepsView>>>; 2]; Technique::ALL.len()] =
         [const { [OnceLock::new(), OnceLock::new()] }; Technique::ALL.len()];
     let keys = if library {
         LIBRARY_KEY_ROWS
@@ -472,8 +472,8 @@ pub(crate) fn steps_view(t: Technique, library: bool) -> Option<&'static StepsVi
         EXPLAIN_KEY_ROWS
     };
     LAID_OUT[t as usize][usize::from(library)]
-        .get_or_init(|| Some(lay_out(example(t)?, keys)))
-        .as_ref()
+        .get_or_init(|| Some(Box::new(lay_out(example(t)?, keys))))
+        .as_deref()
 }
 
 /// How `example`'s lesson lies in its pane. The window takes the rows the
