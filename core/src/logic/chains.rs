@@ -12,7 +12,6 @@ use super::{
     Cells, Grid, HOUSE_CELLS, Link, LinkKind, Mark, Pattern, Role, SEEN, Step, Technique, are,
     bits, cell_list, cells_in, digit_list, listing, rc, sees,
 };
-use std::collections::HashMap;
 
 use super::sets::Als;
 
@@ -140,8 +139,20 @@ struct Graph<'a> {
 
 /// The strong and weak links of each node, by id.
 struct Links {
-    strong: Vec<Vec<Node>>,
-    weak: Vec<Vec<Node>>,
+    strong: Vec<Node>,
+    strong_at: Vec<u32>,
+    weak: Vec<Node>,
+    weak_at: Vec<u32>,
+}
+
+impl Links {
+    fn strong(&self, n: Node) -> &[Node] {
+        &self.strong[self.strong_at[n] as usize..self.strong_at[n + 1] as usize]
+    }
+
+    fn weak(&self, n: Node) -> &[Node] {
+        &self.weak[self.weak_at[n] as usize..self.weak_at[n + 1] as usize]
+    }
 }
 
 /// A chain's node as a step shows it: its cells, its digit, and the cell
@@ -214,12 +225,7 @@ impl<'a> Graph<'a> {
             .into_iter()
             .filter(|s| s.cells.len() >= 2)
             .collect();
-        let mut index: HashMap<(Cells, u8), Node> = self
-            .extras
-            .iter()
-            .enumerate()
-            .map(|(i, x)| ((x.cells, x.digit), NODES + i))
-            .collect();
+        let mut by_digit = self.buckets();
         for (i, set) in sets.iter().enumerate() {
             let ids: Vec<Node> = bits(set.digits)
                 .map(|d| {
@@ -227,14 +233,19 @@ impl<'a> Graph<'a> {
                     if cells.count_ones() == 1 {
                         node(cells.trailing_zeros() as usize, d)
                     } else {
-                        *index.entry((cells, d)).or_insert_with(|| {
+                        let bucket = &mut by_digit[usize::from(d)];
+                        if let Some(&(_, n)) = bucket.iter().find(|&&(x, _)| x == cells) {
+                            n
+                        } else {
                             self.extras.push(Extra {
                                 cells,
                                 digit: d,
                                 als: Some(i),
                             });
-                            NODES + self.extras.len() - 1
-                        })
+                            let n = NODES + self.extras.len() - 1;
+                            bucket.push((cells, n));
+                            n
+                        }
                     }
                 })
                 .collect();
@@ -321,18 +332,30 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// The extras' nodes by digit, each with its cells.
+    fn buckets(&self) -> [Vec<(Cells, Node)>; 10] {
+        let mut by_digit: [Vec<(Cells, Node)>; 10] = Default::default();
+        for (i, x) in self.extras.iter().enumerate() {
+            by_digit[usize::from(x.digit)].push((x.cells, NODES + i));
+        }
+        by_digit
+    }
+
     /// The node for `digit` in exactly `cells`, if there is one.
     fn node_for(
         &self,
         cells: Cells,
         digit: u8,
-        index: &HashMap<(Cells, u8), Node>,
+        by_digit: &[Vec<(Cells, Node)>; 10],
     ) -> Option<Node> {
         if cells.count_ones() == 1 {
             let c = cells.trailing_zeros() as usize;
             (self.cands[c] & (1 << digit) != 0).then(|| node(c, digit))
         } else {
-            index.get(&(cells, digit)).copied()
+            by_digit[usize::from(digit)]
+                .iter()
+                .find(|&&(x, _)| x == cells)
+                .map(|&(_, n)| n)
         }
     }
 
@@ -344,57 +367,77 @@ impl<'a> Graph<'a> {
     /// of the other.
     fn link_all(&self) -> Links {
         let total = self.len();
-        let index: HashMap<(Cells, u8), Node> = self
-            .extras
-            .iter()
-            .enumerate()
-            .map(|(i, x)| ((x.cells, x.digit), NODES + i))
-            .collect();
-        let mut strong = vec![Vec::new(); total];
-        let mut weak = vec![Vec::new(); total];
+        let by_digit = self.buckets();
+        let mut als_at: Vec<&AlsLink> = self.als_links.iter().collect();
+        als_at.sort_by_key(|l| l.from);
+        let mut als = als_at.into_iter().peekable();
+        let mut links = Links {
+            strong: Vec::new(),
+            strong_at: vec![0],
+            weak: Vec::new(),
+            weak_at: vec![0],
+        };
         let mut out = Vec::new();
         for n in 0..total {
-            if n < NODES && self.cands[cell_of(n)] & (1 << digit_of(n)) == 0 {
-                continue;
-            }
-            let (cells, d) = (self.cells(n), self.digit(n));
-            let du = usize::from(d);
-            if n < NODES {
-                self.strong(n, &mut out);
-                strong[n].extend_from_slice(&out);
-            }
-            if self.rules.conjugates {
-                for h in (0..HOUSE_CELLS.len()).filter(|&h| cells & !HOUSE_CELLS[h] == 0) {
-                    let rest = self.spots[du] & HOUSE_CELLS[h] & !cells;
-                    if let Some(m) = self.node_for(rest, d, &index)
-                        && (n >= NODES || m >= NODES)
-                        && !strong[n].contains(&m)
+            let first = links.strong.len();
+            if n >= NODES || self.cands[cell_of(n)] & (1 << digit_of(n)) != 0 {
+                let (cells, d) = (self.cells(n), self.digit(n));
+                let du = usize::from(d);
+                if n < NODES {
+                    self.strong(n, &mut out);
+                    links.strong.extend_from_slice(&out);
+                }
+                if self.rules.conjugates {
+                    let conjugate = |h: usize, links: &mut Links| {
+                        let rest = self.spots[du] & HOUSE_CELLS[h] & !cells;
+                        if let Some(m) = self.node_for(rest, d, &by_digit)
+                            && (n >= NODES || m >= NODES)
+                            && !links.strong[first..].contains(&m)
+                        {
+                            links.strong.push(m);
+                        }
+                    };
+                    if n < NODES {
+                        let c = cell_of(n);
+                        for h in [row_of(c), N + col_of(c), 2 * N + box_of_cell(c)] {
+                            conjugate(h, &mut links);
+                        }
+                    } else {
+                        for h in (0..HOUSE_CELLS.len()).filter(|&h| cells & !HOUSE_CELLS[h] == 0) {
+                            conjugate(h, &mut links);
+                        }
+                    }
+                }
+                let seers = cells_in(cells).fold(!0, |s, c| s & SEEN[c]);
+                if n < NODES {
+                    self.weak(n, &mut out);
+                    links.weak.extend_from_slice(&out);
+                } else {
+                    links
+                        .weak
+                        .extend(cells_in(seers & self.spots[du] & !cells).map(|p| node(p, d)));
+                }
+                for (i, x) in self.extras.iter().enumerate() {
+                    if NODES + i != n
+                        && x.digit == d
+                        && x.cells & cells == 0
+                        && x.cells & !seers == 0
                     {
-                        strong[n].push(m);
+                        links.weak.push(NODES + i);
                     }
                 }
             }
-            let seers = cells_in(cells).fold(!0, |s, c| s & SEEN[c]);
-            if n < NODES {
-                self.weak(n, &mut out);
-                weak[n].extend_from_slice(&out);
-            } else {
-                weak[n].extend(cells_in(seers & self.spots[du] & !cells).map(|p| node(p, d)));
-            }
-            for (i, x) in self.extras.iter().enumerate() {
-                if NODES + i != n && x.digit == d && x.cells & cells == 0 && x.cells & !seers == 0 {
-                    weak[n].push(NODES + i);
+            // Then the links inside each almost locked set, after the
+            // node's others.
+            while let Some(l) = als.next_if(|l| l.from == n) {
+                if !links.strong[first..].contains(&l.to) {
+                    links.strong.push(l.to);
                 }
             }
+            links.strong_at.push(links.strong.len() as u32);
+            links.weak_at.push(links.weak.len() as u32);
         }
-        // Then the links inside each almost locked set, after a node's
-        // others.
-        for l in &self.als_links {
-            if !strong[l.from].contains(&l.to) {
-                strong[l.from].push(l.to);
-            }
-        }
-        Links { strong, weak }
+        links
     }
 
     /// How many node ids there are: the candidates, then the extras.
@@ -425,7 +468,7 @@ impl<'a> Graph<'a> {
     fn weak(&self, n: Node, out: &mut Vec<Node>) {
         out.clear();
         if let Some(links) = &self.links {
-            out.extend_from_slice(&links.weak[n]);
+            out.extend_from_slice(links.weak(n));
             return;
         }
         if n < NODES {
@@ -446,7 +489,7 @@ impl<'a> Graph<'a> {
     fn strong(&self, n: Node, out: &mut Vec<Node>) {
         out.clear();
         if let Some(links) = &self.links {
-            out.extend_from_slice(&links.strong[n]);
+            out.extend_from_slice(links.strong(n));
             return;
         }
         if n >= NODES {
