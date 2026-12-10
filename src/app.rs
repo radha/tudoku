@@ -766,8 +766,10 @@ impl App {
             Ok(()) => self.storage_failing = false,
             Err(_) if self.storage_failing => {}
             Err(e) => {
-                self.storage_failing = true;
+                // With no game on screen there is nothing to say it on:
+                // stay unflagged so the next failure is told.
                 if let Some(game) = &mut self.game {
+                    self.storage_failing = true;
                     game.say(&format!("{what}: {e}"));
                 }
             }
@@ -865,13 +867,15 @@ impl App {
             BoardAction::Redo => g.redo(),
         };
         let solved = g.completed && !was_done;
-        if edit {
-            self.drop_stale_tutor();
-        }
+        // Save before the tutor re-checks: that runs the solver, and the
+        // edit must not be lost if it fails.
         if solved {
             self.finish();
         } else if edit {
             self.save();
+        }
+        if edit {
+            self.drop_stale_tutor();
         }
     }
 
@@ -1488,6 +1492,44 @@ mod tests {
             app.save_on_exit().is_err(),
             "the last save's error surfaces"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_storage_failure_with_no_game_on_screen_is_told_on_the_next_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_on_disk(&dir);
+        let (p, s) = test_board();
+        app.start_game(Game::new(Difficulty::Hard, p, s));
+        key(&mut app, KeyCode::Char('9'));
+
+        let mut app = app_on_disk(&dir);
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let restore = || {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap()
+        };
+        if std::fs::write(dir.path().join("probe"), "").is_ok() {
+            restore();
+            return; // running as root: the directory can't be made read-only
+        }
+        key(&mut app, KeyCode::Char('2'));
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.dealing, Some(Difficulty::Medium));
+        // The stats write failed with no game on screen to say so.
+        let mut game = Game::new(Difficulty::Medium, p, s);
+        game.selected = (0, 2);
+        let right = game.solution[2];
+        app.start_game(game);
+        key(&mut app, KeyCode::Char(char::from(b'0' + right)));
+        let msg = app
+            .game
+            .as_ref()
+            .unwrap()
+            .message(Duration::from_secs(4))
+            .map(str::to_string);
+        restore();
+        assert!(msg.is_some_and(|m| m.starts_with("Couldn't save")));
     }
 
     #[test]
