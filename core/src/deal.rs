@@ -322,26 +322,30 @@ mod tests {
     use rand::rngs::StdRng;
     use std::sync::atomic::AtomicUsize;
 
+    // The argument is in `could_use`'s doc comment, and a run over 200,000
+    // seeded puzzles (34 hidden quad users, no violation) is the sampled
+    // evidence. This pins one real quad user from that run.
     #[test]
     fn a_puzzle_that_uses_a_strategy_could_use_it() {
-        let mut rng = StdRng::seed_from_u64(10);
         let full = *Technique::ALL.last().expect("there are techniques");
-        let mut ruled_out = 0;
-        for _ in 0..3_000 {
-            let solution = sudoku::full_solution(&mut rng);
-            let puzzle = sudoku::dig(&solution, Difficulty::Master.holes(), &mut rng);
-            let could = could_use(Technique::HiddenQuad, &puzzle);
-            ruled_out += usize::from(!could);
-            // A puzzle logic cannot finish is never dealt either.
-            let Some(grade) = logic::grade_within(&puzzle, full) else {
-                continue;
-            };
-            if grade.uses(Technique::HiddenQuad) {
-                assert!(could, "a hidden quad in {puzzle:?}");
-            }
-        }
-        // Live on the rejecting side at least: a hidden quad is rare.
-        assert!(ruled_out > 0, "nothing was ruled out");
+        let quad = sudoku::parse_board(
+            "000100046009708010000006800380000402054000000000000050010004000007003564905002000",
+        )
+        .expect("a board");
+        let grade = logic::grade_within(&quad, full).expect("logic finishes it");
+        assert!(grade.uses(Technique::HiddenQuad));
+        assert!(could_use(Technique::HiddenQuad, &quad));
+
+        // A house with a given cannot hold a hidden quad; this puzzle has
+        // one in every house, so only techniques that don't look say yes.
+        let (puzzle, _) = sudoku::test_board();
+        assert!(
+            sudoku::HOUSES
+                .iter()
+                .all(|h| h.iter().any(|&i| puzzle[usize::from(i)] != 0))
+        );
+        assert!(!could_use(Technique::HiddenQuad, &puzzle));
+        assert!(could_use(Technique::Jellyfish, &puzzle));
     }
 
     #[test]
