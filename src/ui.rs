@@ -4,6 +4,7 @@
 
 use ratatui::{
     Frame,
+    buffer::Buffer,
     layout::{Alignment, Margin, Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
@@ -196,6 +197,13 @@ fn cell_screen(ox: u16, oy: u16, row: usize, col: usize) -> (u16, u16) {
     (x, y)
 }
 
+/// Where candidate `digit` sits in the cell whose interior starts at
+/// `(x, y)`: a 3x3 mini-grid, centered on the value spot.
+fn slot(x: u16, y: u16, digit: u8) -> (u16, u16) {
+    let k = u16::from(digit - 1);
+    (x + 1 + 2 * (k % 3), y + k / 3)
+}
+
 /// The grid line glyph at board offset `(gx, gy)`, and whether it is part
 /// of a heavy box line; `None` inside a cell. Light lines frame cells,
 /// heavy ones frame boxes and the board, and every crossing gets the
@@ -246,6 +254,58 @@ fn grid_glyph(gx: u16, gy: u16) -> Option<(char, bool)> {
     Some((glyph, heavy_v || heavy_h))
 }
 
+/// The grid lines of the board at `(ox, oy)`, on its own surface: the
+/// box lines and the frame in `heavy`.
+fn draw_grid(buf: &mut Buffer, ox: u16, oy: u16, heavy: Color) {
+    for gy in 0..BOARD_H {
+        for gx in 0..BOARD_W {
+            if let Some((glyph, thick)) = grid_glyph(gx, gy) {
+                buf[(ox + gx, oy + gy)]
+                    .set_char(glyph)
+                    .set_fg(if thick { heavy } else { GRID_THIN })
+                    .set_bg(SURFACE);
+            }
+        }
+    }
+}
+
+/// The row numbers left of the board and the column numbers on row
+/// `labels_y`: the one above the board, or on a short terminal the
+/// board's own top edge, so they go on after the grid. The `lit` cell's
+/// row and column numbers light up, to find your place.
+fn draw_labels(buf: &mut Buffer, ox: u16, oy: u16, labels_y: u16, lit: Option<(usize, usize)>) {
+    let (lit_r, lit_c) = lit.unzip();
+    let style = |on: bool| {
+        if on {
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(MUTED)
+        }
+    };
+    for k in 0..9 {
+        // Column k's left edge and row k's top.
+        let (x, y) = cell_screen(ox, oy, k, k);
+        let number = char::from(b'1' + k as u8);
+        buf[(ox - 1, y + CELL_H / 2)]
+            .set_char(number)
+            .set_style(style(lit_r == Some(k)));
+        buf[(x + CELL_W / 2, labels_y)]
+            .set_char(number)
+            .set_style(style(lit_c == Some(k)));
+    }
+}
+
+/// Every cell of the board at `(ox, oy)` a click target that selects it.
+fn push_cell_hits(hits: &mut Vec<Hit>, ox: u16, oy: u16) {
+    for r in 0..9 {
+        for c in 0..9 {
+            let (x, y) = cell_screen(ox, oy, r, c);
+            let action = Action::Board(BoardAction::Select(r, c));
+            push_hit(hits, Rect::new(x, y, CELL_W, CELL_H), Some(action));
+        }
+    }
+}
+
 // ------------------------------------------------------------ board
 
 /// The digits 0 to 9, fullwidth: two columns each.
@@ -260,36 +320,15 @@ const BAR: &str = "██████████████";
 const BAR_W: usize = 14;
 const _: () = assert!(RULE.len() == 3 * BLOCK_W as usize && BAR.len() == 3 * BAR_W);
 
-/// `labels_y` is the row for the column numbers: the one above the board,
-/// or on a short terminal the board's own top edge.
-fn draw_board(
-    frame: &mut Frame,
-    game: &Game,
-    ox: u16,
-    oy: u16,
-    labels_y: u16,
-    hits: &mut Vec<Hit>,
-) {
+/// Your board, its row and column numbers lit at the selected cell;
+/// `labels_y` is the row for the column numbers (see `draw_labels`).
+fn draw_board(frame: &mut Frame, game: &Game, ox: u16, oy: u16, labels_y: u16) {
     let buf = frame.buffer_mut();
     let sel_val = game.highlight();
     let (sel_r, sel_c) = game.selected;
 
-    // The selected row and column numbers light up, to find your place.
-    let label = |on: bool| {
-        if on && !game.paused {
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(MUTED)
-        }
-    };
-
     // Cell interiors.
     for r in 0..9 {
-        // Row number to the left, vertically centered on the cell.
-        let (_, y) = cell_screen(ox, oy, r, 0);
-        buf[(ox - 1, y + CELL_H / 2)]
-            .set_char(char::from(b'1' + r as u8))
-            .set_style(label(r == sel_r));
         for c in 0..9 {
             let i = idx(r, c);
             let (x, y) = cell_screen(ox, oy, r, c);
@@ -311,13 +350,7 @@ fn draw_board(
             } else {
                 SURFACE
             };
-            let cell_rect = Rect::new(x, y, CELL_W, CELL_H);
-            buf.set_style(cell_rect, Style::default().bg(bg));
-            push_hit(
-                hits,
-                cell_rect,
-                Some(Action::Board(BoardAction::Select(r, c))),
-            );
+            buf.set_style(Rect::new(x, y, CELL_W, CELL_H), Style::default().bg(bg));
             if game.paused {
                 continue;
             }
@@ -361,14 +394,14 @@ fn draw_board(
                     .add_modifier(Modifier::BOLD);
                 for d in 1..=9u8 {
                     if game.notes[i] & (1 << d) != 0 {
-                        let k = u16::from(d - 1);
-                        buf[(x + 1 + 2 * (k % 3), y + k / 3)]
+                        let style = if d == sel_val {
+                            match_style
+                        } else {
+                            note_style
+                        };
+                        buf[slot(x, y, d)]
                             .set_char(char::from(b'0' + d))
-                            .set_style(if d == sel_val {
-                                match_style
-                            } else {
-                                note_style
-                            });
+                            .set_style(style);
                     }
                 }
                 if game.notes[i] == 0 && is_sel {
@@ -380,25 +413,9 @@ fn draw_board(
         }
     }
 
-    // Grid lines, on the board's own surface.
-    for gy in 0..BOARD_H {
-        for gx in 0..BOARD_W {
-            if let Some((glyph, heavy)) = grid_glyph(gx, gy) {
-                buf[(ox + gx, oy + gy)]
-                    .set_char(glyph)
-                    .set_fg(if heavy { GRID_BOX } else { GRID_THIN })
-                    .set_bg(SURFACE);
-            }
-        }
-    }
-
-    // Column numbers, drawn last so they sit on the top edge when asked to.
-    for c in 0..9 {
-        let (x, _) = cell_screen(ox, oy, 0, c);
-        buf[(x + CELL_W / 2, labels_y)]
-            .set_char(char::from(b'1' + c as u8))
-            .set_style(label(c == sel_c));
-    }
+    draw_grid(buf, ox, oy, GRID_BOX);
+    let lit = (!game.paused).then_some(game.selected);
+    draw_labels(buf, ox, oy, labels_y, lit);
 }
 
 // ------------------------------------------------------------ widgets
@@ -1192,16 +1209,10 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
             frame: GRID_BOX,
         };
         tutor::draw_focus_board(frame, ox, oy, labels_y, &view);
-        for r in 0..9 {
-            for c in 0..9 {
-                let (x, y) = cell_screen(ox, oy, r, c);
-                let rect = Rect::new(x, y, CELL_W, CELL_H);
-                push_hit(hits, rect, Some(Action::Board(BoardAction::Select(r, c))));
-            }
-        }
     } else {
-        draw_board(frame, game, ox, oy, labels_y, hits);
+        draw_board(frame, game, ox, oy, labels_y);
     }
+    push_cell_hits(hits, ox, oy);
 
     let panel_x = ox + BOARD_W + PANEL_GAP;
     match &app.tutor {

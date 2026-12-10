@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 use ratatui::{
     Frame,
+    buffer::Buffer,
     layout::{Margin, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
@@ -15,12 +16,12 @@ use ratatui::{
 };
 
 use super::{
-    ACCENT, BAND_BG, BG, BOARD_H, BOARD_W, BRIGHT, CELL_H, CELL_W, DIGIT_GRID_H, DIM, ERR_BG,
-    GREEN, GRID_THIN, Hit, INK, MUTED, NOTE, NOTE_SEL, PANEL_GROUP_GAP, PANEL_W, PAT_BG, RED,
-    SEL_BG, SURFACE, VIOLET, WIDE_DIGITS, cell_screen, grid_glyph, popup_block, push_hit,
+    ACCENT, BAND_BG, BG, BOARD_H, BRIGHT, CELL_H, CELL_W, DIGIT_GRID_H, DIM, ERR_BG, GREEN, Hit,
+    INK, MUTED, NOTE, NOTE_SEL, PANEL_GROUP_GAP, PANEL_W, PAT_BG, RED, SEL_BG, SURFACE, VIOLET,
+    WIDE_DIGITS, cell_screen, draw_grid, draw_labels, popup_block, push_hit, slot,
 };
 use crate::app::{Action, EXAMPLE_STAGES, Scroll, Tutor, TutorStage};
-use crate::logic::{Effect, LinkKind, Role, Step, Technique};
+use crate::logic::{Effect, Link, LinkKind, Role, Step, Technique};
 use crate::sudoku::{Board, CELLS, HOUSES};
 use crate::tutor::examples::{Example, example};
 use crate::tutor::lessons::{Lesson, lesson};
@@ -752,12 +753,6 @@ pub(super) struct FocusView<'a> {
     pub frame: Color,
 }
 
-/// Where candidate `digit` sits in the cell whose interior starts at `(x, y)`.
-fn slot(x: u16, y: u16, digit: u8) -> (u16, u16) {
-    let k = u16::from(digit - 1);
-    (x + 1 + 2 * (k % 3), y + k / 3)
-}
-
 /// One candidate to draw.
 struct Chip {
     x: u16,
@@ -821,15 +816,16 @@ pub(super) fn draw_focus_board(
     }
     let struck = view.stage >= 2;
 
-    let label = Style::default().fg(MUTED);
     let mut chips: Vec<Chip> = Vec::new();
+    // Candidate `d` of the cell whose interior starts at `(x, y)`.
+    let mut chip = |x: u16, y: u16, d: u8, style: Style| {
+        let (x, y) = slot(x, y, d);
+        let ch = char::from(b'0' + d);
+        chips.push(Chip { x, y, ch, style });
+    };
     // Placed digits, fullwidth: two columns each.
     let mut digits: Vec<(u16, u16, &'static str, Style)> = Vec::with_capacity(CELLS);
     for r in 0..9 {
-        let (_, y) = cell_screen(ox, oy, r, 0);
-        buf[(ox - 1, y + CELL_H / 2)]
-            .set_char(char::from(b'1' + r as u8))
-            .set_style(label);
         for c in 0..9 {
             let i = r * 9 + c;
             let (x, y) = cell_screen(ox, oy, r, c);
@@ -884,15 +880,8 @@ pub(super) fn draw_focus_board(
                     None => shown,
                 };
                 if wanted && view.cands[i] & bit != 0 {
-                    let (sx, sy) = slot(x, y, d);
-                    chips.push(Chip {
-                        x: sx,
-                        y: sy,
-                        ch: char::from(b'0' + d),
-                        style: Style::default()
-                            .fg(if is_sel { NOTE_SEL } else { NOTE })
-                            .bg(bg),
-                    });
+                    let fg = if is_sel { NOTE_SEL } else { NOTE };
+                    chip(x, y, d, Style::default().fg(fg).bg(bg));
                 }
             }
             let bold = Modifier::BOLD;
@@ -901,62 +890,60 @@ pub(super) fn draw_focus_board(
                     Role::Key => ACCENT,
                     Role::Other => VIOLET,
                 };
-                let (sx, sy) = slot(x, y, m.digit);
-                chips.push(Chip {
-                    x: sx,
-                    y: sy,
-                    ch: char::from(b'0' + m.digit),
-                    style: Style::default().fg(BG).bg(fill).add_modifier(bold),
-                });
+                chip(
+                    x,
+                    y,
+                    m.digit,
+                    Style::default().fg(BG).bg(fill).add_modifier(bold),
+                );
             }
             if struck {
                 for d in 1..=9u8 {
                     if removed[i] & (1 << d) != 0 {
-                        let (sx, sy) = slot(x, y, d);
-                        chips.push(Chip {
-                            x: sx,
-                            y: sy,
-                            ch: char::from(b'0' + d),
-                            style: Style::default()
-                                .fg(RED)
-                                .bg(ERR_BG)
-                                .add_modifier(bold | Modifier::CROSSED_OUT),
-                        });
+                        let style = Style::default().fg(RED).bg(ERR_BG);
+                        chip(x, y, d, style.add_modifier(bold | Modifier::CROSSED_OUT));
                     }
                 }
                 if let Effect::Place { cell, digit } = effect
                     && *cell == i
                 {
-                    let (sx, sy) = slot(x, y, *digit);
-                    chips.push(Chip {
-                        x: sx,
-                        y: sy,
-                        ch: char::from(b'0' + digit),
-                        style: Style::default().fg(BG).bg(GREEN).add_modifier(bold),
-                    });
+                    chip(
+                        x,
+                        y,
+                        *digit,
+                        Style::default().fg(BG).bg(GREEN).add_modifier(bold),
+                    );
                 }
             }
         }
     }
-    // Grid lines, on the board's own surface.
-    for gy in 0..BOARD_H {
-        for gx in 0..BOARD_W {
-            if let Some((glyph, heavy)) = grid_glyph(gx, gy) {
-                buf[(ox + gx, oy + gy)]
-                    .set_char(glyph)
-                    .set_fg(if heavy { view.frame } else { GRID_THIN })
-                    .set_bg(SURFACE);
-            }
-        }
+    draw_grid(buf, ox, oy, view.frame);
+    // The candidates go on after the links and the ring, on top of their
+    // lines.
+    draw_links(buf, ox, oy, links);
+    draw_ring(buf, ox, oy, &pattern.ring);
+    for chip in &chips {
+        buf[(chip.x, chip.y)]
+            .set_char(chip.ch)
+            .set_style(chip.style);
     }
+    // Placed digits go on last and whole, so a line through one looks
+    // interrupted by it rather than splitting its two columns.
+    for &(x, y, digit, style) in &digits {
+        buf.set_string(x, y, digit, style);
+    }
+    draw_labels(buf, ox, oy, labels_y, None);
+}
 
-    // Links run slot to slot, over whatever lies between; the candidates
-    // go on after them, on top of the lines.
+/// Each link from candidate to candidate, over whatever lies between:
+/// along the first one's row, then up or down to the second. A strong
+/// link is heavy and in the accent, a weak one dashed and violet.
+fn draw_links(buf: &mut Buffer, ox: u16, oy: u16, links: &[Link]) {
+    let at = |(cell, d): (usize, u8)| {
+        let (x, y) = cell_screen(ox, oy, cell / 9, cell % 9);
+        slot(x, y, d)
+    };
     for link in links {
-        let at = |(cell, d): (usize, u8)| {
-            let (x, y) = cell_screen(ox, oy, cell / 9, cell % 9);
-            slot(x, y, d)
-        };
         let ((fx, fy), (tx, ty)) = (at(link.from), at(link.to));
         // Corners go down-right, up-right, down-left, up-left. There are
         // no dashed ones, so a weak link turns on a light corner.
@@ -982,24 +969,6 @@ pub(super) fn draw_focus_board(
         for y in fy.min(ty) + 1..fy.max(ty) {
             line(tx, y, vertical);
         }
-    }
-    draw_ring(buf, ox, oy, &pattern.ring);
-    for chip in &chips {
-        buf[(chip.x, chip.y)]
-            .set_char(chip.ch)
-            .set_style(chip.style);
-    }
-    // Placed digits go on last and whole, so a line through one looks
-    // interrupted by it rather than splitting its two columns.
-    for &(x, y, digit, style) in &digits {
-        buf.set_string(x, y, digit, style);
-    }
-
-    for c in 0..9 {
-        let (x, _) = cell_screen(ox, oy, 0, c);
-        buf[(x + CELL_W / 2, labels_y)]
-            .set_char(char::from(b'1' + c as u8))
-            .set_style(label);
     }
 }
 
@@ -1032,7 +1001,7 @@ fn ring_glyph(a: Way, b: Way) -> char {
 /// second: each cell has one step along its row and one down its column
 /// or box, so its two lines leave it two different ways, and its centre
 /// gets the corner or straight they make.
-fn draw_ring(buf: &mut ratatui::buffer::Buffer, ox: u16, oy: u16, ring: &[usize]) {
+fn draw_ring(buf: &mut Buffer, ox: u16, oy: u16, ring: &[usize]) {
     let centre = |c: usize| {
         let (x, y) = cell_screen(ox, oy, c / 9, c % 9);
         slot(x, y, 5)
@@ -1257,7 +1226,7 @@ pub(crate) mod tests {
     use crate::store::Store;
     use crate::sudoku::{dig, full_solution, idx, parse_board, solve_one, test_board};
     use crate::ui::tests::{W, draw, text};
-    use crate::ui::{MIN_H, MIN_W, PANEL_GAP, board_origin, hit_at};
+    use crate::ui::{BOARD_W, MIN_H, MIN_W, PANEL_GAP, board_origin, hit_at};
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
