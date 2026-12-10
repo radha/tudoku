@@ -2225,4 +2225,200 @@ mod tests {
         assert!(pane.contains(&format!("Not {z}:")), "{pane}");
         assert!(!pane.contains(": not"), "{pane}");
     }
+
+    /// FNV-1a 64: written out so the digest means the same on every
+    /// platform and Rust version.
+    fn fnv(bytes: &[u8], mut h: u64) -> u64 {
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+        }
+        h
+    }
+
+    /// A screen's name, then every cell in order: symbol, colours, modifiers.
+    fn frame_hash(name: &str, app: &App) -> u64 {
+        let mut terminal = Terminal::new(TestBackend::new(W, 50)).unwrap();
+        terminal.draw(|f| _ = render(f, app)).unwrap();
+        let mut h = fnv(name.as_bytes(), 0xcbf2_9ce4_8422_2325);
+        for cell in &terminal.backend().buffer().content {
+            let style = format!(
+                "|{:?}|{:?}|{:?}|{:?}|",
+                cell.fg,
+                cell.bg,
+                cell.underline_color,
+                cell.modifier.bits()
+            );
+            h = fnv(cell.symbol().as_bytes(), h);
+            h = fnv(style.as_bytes(), h);
+        }
+        h
+    }
+
+    /// An easy game a few moves in: a placed digit and a pencilled note.
+    fn app_mid_solve() -> App {
+        let mut app = app_with_game();
+        app.apply(Action::Board(BoardAction::Digit(4)));
+        app.apply(Action::Board(BoardAction::Move(1, 3)));
+        app.apply(Action::Board(BoardAction::ToggleNotes));
+        app.apply(Action::Board(BoardAction::Digit(2)));
+        app.apply(Action::Board(BoardAction::Digit(7)));
+        app
+    }
+
+    /// The same game with `overlay` on top.
+    fn app_over_game(overlay: Overlay) -> App {
+        let mut app = app_mid_solve();
+        app.overlays.push(overlay);
+        app
+    }
+
+    /// The same title, library or game screens with `overlay` on top.
+    fn with_overlay(mut app: App, overlay: Overlay) -> App {
+        app.overlays.push(overlay);
+        app
+    }
+
+    /// Every screen the lean pass could touch, by name, at 110x50.
+    fn pinned_screens() -> Vec<(String, App)> {
+        use crate::app::Ask;
+        use std::time::Duration;
+        let mut screens: Vec<(String, App)> = Vec::new();
+        let stats_app = || {
+            let mut app = App::new(Store::none());
+            app.stats
+                .record(Difficulty::Easy, Duration::from_secs(300), 0);
+            app.stats
+                .record(Difficulty::Hard, Duration::from_secs(900), 1);
+            app
+        };
+        screens.push(("title".into(), App::new(Store::none())));
+        let mut resuming = App::new(Store::none());
+        resuming.resume = Some(app_mid_solve().game.unwrap());
+        screens.push(("title with continue".into(), resuming));
+        screens.push((
+            "title over stats".into(),
+            with_overlay(stats_app(), Overlay::Stats),
+        ));
+        screens.push((
+            "title over levels".into(),
+            with_overlay(App::new(Store::none()), Overlay::Levels { cursor: 2 }),
+        ));
+        screens.push(("game mid-solve".into(), app_mid_solve()));
+        for (presses, name) in [
+            (1, "try first"),
+            (2, "nudge"),
+            (3, "explain"),
+            (4, "show me"),
+        ] {
+            let mut app = app_with_game();
+            for _ in 0..presses {
+                app.apply(Action::Tutor);
+            }
+            screens.push((format!("tutor {name}"), app));
+        }
+        // A real XY-Wing, shown on the board.
+        let p = parse_board(
+            "800000046007000020920004005000010800035740000080090004000000060600500000200006013",
+        )
+        .unwrap();
+        let mut grid = Grid::new(&p);
+        let step = loop {
+            let step = grid.next_step().expect("the puzzle needs an XY-Wing");
+            if step.technique == Technique::XYWing {
+                break step;
+            }
+            grid.apply(&step);
+        };
+        let mut xy = app_with_game();
+        xy.tutor = Some(Tutor {
+            mode: NoteMode::Full,
+            advice: Advice::Step(step),
+            stage: TutorStage::ShowMe,
+        });
+        screens.push(("show me on the xy-wing board".into(), xy));
+        for &t in Technique::ALL {
+            if crate::tutor::examples::example(t).is_none() {
+                continue;
+            }
+            for stage in 0..crate::app::EXAMPLE_STAGES {
+                screens.push((
+                    format!("explain {t:?} stage {stage}"),
+                    crate::ui::tutor::tests::app_explaining(t, stage),
+                ));
+            }
+        }
+        let reading = |library| {
+            let mut app = App::new(Store::none());
+            app.library = Some(library);
+            app.sync_example();
+            app
+        };
+        screens.push((
+            "library map".into(),
+            reading(Library::Map {
+                at: Technique::Skyscraper,
+            }),
+        ));
+        for stage in 0..crate::app::EXAMPLE_STAGES {
+            screens.push((
+                format!("library lesson stage {stage}"),
+                reading(Library::Lesson {
+                    at: Technique::NakedPair,
+                    stage,
+                }),
+            ));
+        }
+        screens.push(("popup help".into(), app_over_game(Overlay::Help)));
+        screens.push((
+            "popup levels".into(),
+            app_over_game(Overlay::Levels { cursor: 1 }),
+        ));
+        screens.push(("popup won".into(), app_over_game(Overlay::Won)));
+        screens.push(("popup stats".into(), {
+            let mut app = app_mid_solve();
+            app.stats = stats_app().stats;
+            with_overlay(app, Overlay::Stats)
+        }));
+        for (name, ask) in [
+            ("new game", Ask::NewGame(Difficulty::Hard)),
+            ("restart", Ask::Restart),
+            ("practise", Ask::Practise(Technique::XYWing)),
+        ] {
+            screens.push((
+                format!("popup confirm {name}"),
+                app_over_game(Overlay::Confirm(ask)),
+            ));
+        }
+        screens.push((
+            "popup searching".into(),
+            app_over_game(Overlay::Searching(Technique::XYWing)),
+        ));
+        screens.push((
+            "popup search failed".into(),
+            app_over_game(Overlay::SearchFailed(Technique::XYWing)),
+        ));
+        let mut paused = app_mid_solve();
+        paused.pause();
+        screens.push(("popup paused".into(), paused));
+        screens
+    }
+
+    #[test]
+    fn frames_are_unchanged() {
+        // Every drawn cell (symbol, colours, modifiers) of every screen,
+        // folded into one digest, so a refactor of the drawing code that
+        // changes a pixel fails here. The timer reads 00:00 on the screens
+        // that show one: each is drawn within moments of being built.
+        let mut all = 0xcbf2_9ce4_8422_2325;
+        let mut report = String::new();
+        for (name, app) in pinned_screens() {
+            let h = frame_hash(&name, &app);
+            report.push_str(&format!("{h:016x}  {name}\n"));
+            all = fnv(&h.to_le_bytes(), all);
+        }
+        assert_eq!(
+            all, 0x094b_75a9_0456_89fc,
+            "a drawn frame changed; per screen:\n{report}"
+        );
+    }
 }
