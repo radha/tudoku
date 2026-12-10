@@ -881,7 +881,7 @@ pub(super) fn draw_focus_board(
     for &(x, y, digit, style) in &digits {
         buf.set_string(x, y, digit, style);
     }
-    draw_labels(buf, ox, oy, labels_y, None);
+    draw_labels(buf, ox, oy, labels_y, view.selected);
 }
 
 /// Each link from candidate to candidate, over whatever lies between:
@@ -1293,6 +1293,38 @@ pub(crate) mod tests {
         assert_eq!(drawn.fg, RED);
         assert_eq!(drawn.bg, ERR_BG);
         assert!(drawn.modifier.contains(Modifier::CROSSED_OUT));
+    }
+
+    #[test]
+    fn show_me_lights_the_selected_cells_numbers_as_the_board_does() {
+        let (mut app, _) = xy_wing_app();
+        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        // The rows and columns whose numbers beside the board are lit.
+        let lit = |app: &App| {
+            let buf = screen(app, W, 50);
+            let on = |cell: &ratatui::buffer::Cell| cell.fg == ACCENT;
+            let rows: Vec<usize> = (0..9)
+                .filter(|&k| on(&buf[(ox - 1, cell_screen(ox, oy, k, k).1 + CELL_H / 2)]))
+                .collect();
+            let cols: Vec<usize> = (0..9)
+                .filter(|&k| {
+                    let x = cell_screen(ox, oy, k, k).0 + CELL_W / 2;
+                    [oy - 1, oy].into_iter().any(|y| {
+                        let cell = &buf[(x, y)];
+                        on(cell) && cell.symbol() == (k + 1).to_string()
+                    })
+                })
+                .collect();
+            (rows, cols)
+        };
+        let (r, c) = app.game.as_ref().unwrap().selected;
+        assert_eq!(
+            app.tutor.as_ref().map(|t| t.stage),
+            Some(TutorStage::ShowMe)
+        );
+        assert_eq!(lit(&app), (vec![r], vec![c]), "Show me");
+        app.tutor = None;
+        assert_eq!(lit(&app), (vec![r], vec![c]), "the board");
     }
 
     #[test]

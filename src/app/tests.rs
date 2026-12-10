@@ -1381,6 +1381,46 @@ fn dropping_a_game_ends_its_streak_but_an_empty_one_does_not() {
 }
 
 #[test]
+fn dropping_a_restarted_game_ends_its_streak() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_on_disk(&dir);
+    let (p, s) = test_board();
+    app.start_game(Game::new(Difficulty::Easy, p, s));
+    solve(&mut app);
+    app.start_game(Game::new(Difficulty::Easy, p, s));
+    key(&mut app, KeyCode::Char('9'));
+    key(&mut app, KeyCode::Char('R'));
+    key(&mut app, KeyCode::Char('y'));
+    key(&mut app, KeyCode::Char('N'));
+    assert_eq!(
+        app.top(),
+        Some(Overlay::Confirm(Ask::NewGame(Difficulty::Easy))),
+        "a cleared board still asks"
+    );
+    key(&mut app, KeyCode::Char('y'));
+    let on_disk = Store::at(dir.path()).load_stats().unwrap().unwrap();
+    let easy = on_disk.level(Difficulty::Easy);
+    assert_eq!((easy.streak, easy.best_streak), (0, 1));
+}
+
+#[test]
+fn a_restarted_game_still_asks_after_a_relaunch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_on_disk(&dir);
+    let (p, s) = test_board();
+    app.start_game(Game::new(Difficulty::Hard, p, s));
+    key(&mut app, KeyCode::Char('9'));
+    key(&mut app, KeyCode::Char('R'));
+    key(&mut app, KeyCode::Char('y'));
+    let mut app = app_on_disk(&dir);
+    key(&mut app, KeyCode::Char('2'));
+    assert_eq!(
+        app.top(),
+        Some(Overlay::Confirm(Ask::NewGame(Difficulty::Medium)))
+    );
+}
+
+#[test]
 fn a_level_on_the_title_menu_asks_before_replacing_the_saved_game() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = app_on_disk(&dir);

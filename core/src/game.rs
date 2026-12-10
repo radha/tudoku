@@ -59,6 +59,8 @@ pub struct SavedGame {
     undo: Vec<UndoEntry>,
     #[serde(default)]
     redo: Vec<UndoEntry>,
+    #[serde(default)]
+    restarted: bool,
 }
 
 const SAVE_VERSION: u32 = 2;
@@ -97,6 +99,7 @@ pub(crate) struct SavedGameRef<'a> {
     elapsed_ms: u64,
     undo: &'a [UndoEntry],
     redo: &'a [UndoEntry],
+    restarted: bool,
 }
 
 pub struct Game {
@@ -117,6 +120,8 @@ pub struct Game {
     undo: Vec<UndoEntry>,
     /// Edits undone, latest last, until a new edit drops them.
     redo: Vec<UndoEntry>,
+    /// Cleared back to the givens at least once: still a game begun.
+    restarted: bool,
     started: Instant,
     banked: Duration,
     pub paused: bool,
@@ -142,6 +147,7 @@ impl Game {
             completed: false,
             undo: Vec::new(),
             redo: Vec::new(),
+            restarted: false,
             started: Instant::now(),
             banked: Duration::ZERO,
             paused: false,
@@ -376,9 +382,9 @@ impl Game {
     }
 
     /// Clear every digit and note you put in, back to the givens. The
-    /// clock, the mistakes and the tutor count carry on; the undo history
-    /// goes, since there's nothing left to step back through. True when
-    /// there was anything to clear.
+    /// clock, the mistakes and the tutor count carry on, and the game
+    /// stays begun; the undo history goes, since there's nothing left to
+    /// step back through. True when there was anything to clear.
     pub fn restart(&mut self) -> bool {
         if self.paused || self.completed || !self.has_progress() {
             return false;
@@ -390,6 +396,7 @@ impl Game {
         self.undo.clear();
         self.redo.clear();
         self.pinned = 0;
+        self.restarted = true;
         true
     }
 
@@ -399,6 +406,13 @@ impl Game {
         !self.undo.is_empty()
             || !self.redo.is_empty()
             || (0..CELLS).any(|i| !self.given[i] && (self.values[i] != 0 || self.notes[i] != 0))
+    }
+
+    /// Whether the game has been begun: anything on the board, or a
+    /// restart that cleared it. Dropping a game begun ends its level's
+    /// streak; restarting is starting over, not starting fresh.
+    pub fn begun(&self) -> bool {
+        self.restarted || self.has_progress()
     }
 
     /// Count one opening of the tutor.
@@ -521,6 +535,7 @@ impl Game {
             elapsed_ms: u64::try_from(self.elapsed().as_millis()).unwrap_or(u64::MAX),
             undo: &self.undo,
             redo: &self.redo,
+            restarted: self.restarted,
         }
     }
 
@@ -564,6 +579,7 @@ impl Game {
         game.paused = true;
         game.undo = s.undo;
         game.redo = s.redo;
+        game.restarted = s.restarted;
         Ok(game)
     }
 }

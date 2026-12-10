@@ -632,15 +632,15 @@ impl App {
         }
     }
 
-    /// The unfinished game a new puzzle would replace, if it has anything
-    /// on it worth asking about: the one on screen, or on the title menu
-    /// the saved one.
+    /// The unfinished game a new puzzle would replace, if it has been
+    /// begun (so dropping it costs the streak): the one on screen, or on
+    /// the title menu the saved one.
     pub fn at_stake(&self) -> Option<&Game> {
         let game = match (&self.game, &self.resume) {
             (Some(game), _) | (None, Some(game)) => game,
             (None, None) => return None,
         };
-        (!game.completed && game.has_progress()).then_some(game)
+        (!game.completed && game.begun()).then_some(game)
     }
 
     /// Deal a new puzzle at `level`, first asking if that throws away a

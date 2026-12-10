@@ -60,6 +60,9 @@ chains, colouring and uniqueness). No wrong removal or placement, no panic.
   `has_progress` looks only at the board and undo stacks; `restart()` empties
   them, so a new game afterwards asks nothing and `stats.abandon` is never
   called. Whether that should cost the streak is a rules decision.
+  Decided 2026-12-10: it does. A restart keeps the game begun
+  (`Game::begun`, saved as `restarted`), so a new game asks first and
+  ends the streak.
 - **Timer ran while paused** (report of 2026-10-31). No path found: 160,000
   random events never advanced the clock while `paused` was set. Hypothesis,
   unproven: any left click anywhere resumes a paused game
@@ -158,7 +161,7 @@ them, in `docs/superpowers/spikes/2026-12-09-review-prototypes/` (removed in e2c
 |---|---|---|
 | L11 | `core/src/deal.rs:137-148`, `:172-187` | `try_deal` and `try_practice` are the same four steps with a different ceiling and predicate. |
 | L12 | `core/src/sudoku.rs:418-423`, `:469-474`, `:341`; `:198-236` | The closure in `propagate::solvable` and in `only_digit_fits` are the same chain, and the `run` in both is redundant (identical puzzles on 15,000 digs without it). `Solver::solve` and `Solver::fill_random` differ only in the shuffle. |
-| L13 | `src/ui.rs:257` `draw_board`, `src/ui/tutor.rs:695` `draw_focus_board`, `src/ui.rs:1189` | Row labels, the 37×73 grid-line loop, column labels, pencil-mark slot arithmetic and the 81 Select hits each exist twice. Already drifting: in Show me the selected cell's row and column labels are not lit. |
+| L13 | `src/ui.rs:257` `draw_board`, `src/ui/tutor.rs:695` `draw_focus_board`, `src/ui.rs:1189` | Row labels, the 37×73 grid-line loop, column labels, pencil-mark slot arithmetic and the 81 Select hits each exist twice. Already drifting: in Show me the selected cell's row and column labels are not lit (owner, 2026-12-10: light them, as the board does; done). |
 | L14 | `src/ui/tutor.rs:423-469` `steps_view`; `src/app.rs:545-553`, `:562`, `:584`; `src/ui.rs:1323` | The lesson layout is built by the UI on every lesson frame and again by the app on every scroll, and both must pick the same key-row count (`EXPLAIN_KEY_ROWS`, `LIBRARY_KEY_ROWS`). 265 allocations per build. |
 | L15 | `core/src/tutor/examples.rs:29`, `core/src/tutor/rules.rs:16`; `src/app.rs:592-601`; `src/ui.rs:1159`; `src/ui/library.rs:52`; `src/main.rs:447` | `example(t)` re-parses on every call and tells callers to cache, so the cache and its sync protocol live in the app (`App.example`, `sync_example`). `has_example` runs the whole thing for a bool. |
 | L16 | `src/app.rs:249-273`, `:369-372`, `:424-449` | The six lesson bindings are written twice; the arrow-or-hjkl pairing on 18 lines across five tables; `Char('?') \| F(1) => OpenHelp` five times. |

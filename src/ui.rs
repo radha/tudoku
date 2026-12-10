@@ -2240,7 +2240,7 @@ mod tests {
             all = fnv(&h.to_le_bytes(), all);
         });
         assert_eq!(
-            all, 0x094b_75a9_0456_89fc,
+            all, 0x57ae_1de1_57e5_0991,
             "a drawn frame changed; per screen:\n{report}"
         );
     }
