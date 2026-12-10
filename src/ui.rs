@@ -312,8 +312,8 @@ const _: () = assert!(10 * (CELL_W + 1).abs_diff(2 * (CELL_H + 1)) <= 3 * (CELL_
 // The number pad lines up with the buttons under it.
 const _: () = assert!(DIGIT_GRID_W == BTN_GRID_W);
 
-/// Your board, its row and column numbers lit at the selected cell;
-/// `labels_y` is the row for the column numbers (see `draw_labels`).
+/// Your board, its row and column numbers lit at the selected cell unless
+/// paused; `labels_y` is the row for the column numbers (see `draw_labels`).
 fn draw_board(frame: &mut Frame, game: &Game, ox: u16, oy: u16, labels_y: u16) {
     let buf = frame.buffer_mut();
     let sel_val = game.highlight();
@@ -1194,11 +1194,14 @@ fn draw_game(
             draw_numpad(frame, game, panel_x, oy, hits);
             let pane_y = oy + DIGIT_GRID_H + PANEL_GROUP_GAP;
             let pane = Rect::new(panel_x, pane_y, PANEL_W, oy + BOARD_H - pane_y);
+            // A step that scrolls does so under the wheel anywhere on the
+            // side panel, the number pad included, as a lesson does.
             if game.paused {
                 tutor::draw_pane_frame(frame, pane);
                 None
             } else {
-                tutor::draw_pane(frame, pane, t, app.lesson_scroll, hits)
+                let scrolls = tutor::draw_pane(frame, pane, t, app.lesson_scroll, hits);
+                scrolls.then(|| lesson_pane(area))
             }
         }
         None => {
@@ -1270,6 +1273,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, keys: &[(&str, &str)]) {
 }
 
 /// Where the lesson sits beside a worked example: the whole side panel.
+/// The wheel scrolls a Show me step from all of it too.
 fn lesson_pane(area: Rect) -> Rect {
     let (ox, oy) = board_origin(area);
     Rect::new(ox + BOARD_W + PANEL_GAP, oy, PANEL_W, BOARD_H)
@@ -1324,9 +1328,10 @@ fn draw_explain(
 pub struct Drawn {
     /// The click targets.
     pub hits: Vec<Hit>,
-    /// The pane that scrolls on this frame: the lesson beside a worked
-    /// example, or the tutor's step on Show me. `None` when nothing
-    /// scrolls, or a popup is over it.
+    /// Where the wheel scrolls on this frame: the whole side panel, when
+    /// the lesson beside a worked example scrolls, or the step the tutor
+    /// shows on Show me (the number pad over it included). `None` when
+    /// nothing scrolls, or a popup is over it.
     pub wheel: Option<Rect>,
 }
 
@@ -1698,12 +1703,21 @@ mod tests {
                 }
             }
         }
-        // So does a step too long for the Show me pane, under the pad.
-        let (ox, oy) = board_origin(area);
-        let top = oy + DIGIT_GRID_H + PANEL_GROUP_GAP;
-        let pane = Rect::new(ox + BOARD_W + PANEL_GAP, top, PANEL_W, oy + BOARD_H - top);
+        // So does a step too long for the Show me pane, from anywhere on
+        // the side panel: the number pad over the pane too.
         let long = tutor::tests::long_step_app(NoteMode::Full);
-        assert_eq!(wheel(&long), Some(pane));
+        let drawn = render_on(&long, W, 50).1;
+        assert_eq!(drawn.wheel, Some(lesson_pane(area)));
+        let pad: Vec<&Hit> = drawn
+            .hits
+            .iter()
+            .filter(|h| matches!(h.action, Some(Action::Board(BoardAction::Digit(_)))))
+            .collect();
+        assert_eq!(pad.len(), 9, "the number pad");
+        for key in pad {
+            let inside = lesson_pane(area).intersection(key.rect) == key.rect;
+            assert!(inside, "{:?} is outside the wheel's pane", key.action);
+        }
         let mut long = helped(long);
         assert_eq!(wheel(&long), None);
         long.overlays.clear();
@@ -2020,16 +2034,20 @@ mod tests {
             app.overlays = vec![overlay];
             for (w, h) in (MIN_W..MIN_W + 12).flat_map(|w| (MIN_H..MIN_H + 4).map(move |h| (w, h)))
             {
-                let (lines, hits) = draw(&app, w, h);
+                let (buf, drawn) = render_on(&app, w, h);
                 // The popup swallows clicks on itself.
-                let r = hits
+                let r = drawn
+                    .hits
                     .iter()
-                    .find(|hit| hit.action.is_none() && hit.rect != Rect::new(0, 0, w, h))
+                    .find(|hit| hit.action.is_none() && hit.rect != buf.area)
                     .unwrap()
                     .rect;
                 for y in r.y + 1..r.bottom() - 1 {
-                    let edge = lines[usize::from(y)].chars().nth(usize::from(r.x));
-                    assert_eq!(edge, Some('│'), "{overlay:?} at {w}x{h}, row {y}");
+                    assert_eq!(
+                        buf[(r.x, y)].symbol(),
+                        "│",
+                        "{overlay:?} at {w}x{h}, row {y}"
+                    );
                 }
             }
         }
