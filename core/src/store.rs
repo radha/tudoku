@@ -215,8 +215,8 @@ impl Store {
     }
 
     /// The saved game, if there is one and it checks out. A damaged save,
-    /// one from a newer tudoku, or one that can't be read, is moved aside as `game.json.damaged`
-    /// rather than trusted or overwritten.
+    /// one from a newer tudoku, or one that can't be read, is moved aside
+    /// as `game.json.damaged` rather than trusted or overwritten.
     pub fn load_game(&self) -> Option<Game> {
         let game = match self.read::<SavedGame>(GAME_FILE) {
             Ok(Stored::Missing) => return None,

@@ -286,10 +286,7 @@ pub(super) fn draw_pane(
         let mut lines = vec![edge(at > 0, "↑ more")];
         lines.extend_from_slice(&view.rows[at..at + view.window]);
         lines.push(edge(at < view.scroll_max(), "↓ more"));
-        let mut keys = step_keys(tutor);
-        if view.scrolls() {
-            keys.insert(0, SCROLL);
-        }
+        let keys = lesson_keys(&step_keys(tutor), view.scrolls());
         put_keys(frame, area, inner, lines, &keys, hits);
         return;
     }

@@ -919,8 +919,11 @@ impl App {
                     t.stage = TutorStage::Explain { stage: 0 };
                 }
                 (Advice::Step(_), _) => {
+                    // Asked again on Show me: keep the place.
+                    if t.stage != TutorStage::ShowMe {
+                        self.lesson_scroll = 0;
+                    }
                     t.stage = TutorStage::ShowMe;
-                    self.lesson_scroll = 0;
                 }
                 _ => {}
             }
@@ -1106,6 +1109,8 @@ impl App {
         self.new_best = false;
         self.overlays.clear();
         self.sync_example();
+        // A failure told on the game just replaced went with it.
+        self.storage_failing = false;
         self.save();
         // Started while the player is in another window, or with the
         // window too small to show it: wait for them.
@@ -1544,6 +1549,34 @@ mod tests {
         let right = game.solution[2];
         app.start_game(game);
         key(&mut app, KeyCode::Char(char::from(b'0' + right)));
+        let msg = app
+            .game
+            .as_ref()
+            .unwrap()
+            .message(Duration::from_secs(4))
+            .map(str::to_string);
+        restore();
+        assert!(msg.is_some_and(|m| m.starts_with("Couldn't save")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn starting_a_game_clears_a_latched_storage_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_on_disk(&dir);
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let restore = || {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap()
+        };
+        if std::fs::write(dir.path().join("probe"), "").is_ok() {
+            restore();
+            return; // running as root: the directory can't be made read-only
+        }
+        // A failure was told on a game that has since vanished.
+        app.storage_failing = true;
+        let (p, s) = test_board();
+        app.start_game(Game::new(Difficulty::Hard, p, s));
         let msg = app
             .game
             .as_ref()
@@ -2659,6 +2692,12 @@ mod tests {
                 assert_eq!(app.key_action(code, none), want, "{code:?}");
             }
         }
+        // Show me on a step scrolls with them too.
+        let show_me = long_step_app(NoteMode::Full);
+        for (code, scroll) in scrolls {
+            let want = Some(Action::ScrollLesson(scroll));
+            assert_eq!(show_me.key_action(code, none), want, "{code:?}");
+        }
         // Your game, the tutor's nudge, the library's map and Help over a
         // lesson have no steps to scroll.
         let game = app_with_game(Difficulty::Easy);
@@ -2773,6 +2812,11 @@ mod tests {
         key(&mut app, KeyCode::PageDown);
         assert!(app.lesson_scroll > 0);
         assert_eq!(app.lesson_scroll, view.window.min(end), "a window on");
+        // Asking for Show me again keeps the place.
+        let at = app.lesson_scroll;
+        key(&mut app, KeyCode::Char('t'));
+        assert_eq!(stage(&app), Some(TutorStage::ShowMe));
+        assert_eq!(app.lesson_scroll, at, "t on Show me keeps the place");
         key(&mut app, KeyCode::End);
         assert_eq!(app.lesson_scroll, end);
         key(&mut app, KeyCode::PageDown);
@@ -2853,5 +2897,11 @@ mod tests {
         key(&mut app, KeyCode::Esc);
         assert_eq!(app.top(), None);
         assert_eq!(app.lesson_scroll, at);
+        // A pause too: keys and the wheel leave the place alone.
+        key(&mut app, KeyCode::Char('p'));
+        assert_eq!(app.top(), Some(Overlay::Paused));
+        key(&mut app, KeyCode::PageDown);
+        app.apply(Action::ScrollLesson(Scroll::Rows(3)));
+        assert_eq!(app.lesson_scroll, at, "a pause keeps the place");
     }
 }

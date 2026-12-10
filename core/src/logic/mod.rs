@@ -20,11 +20,11 @@ use crate::sudoku::{Board, CELLS, HOUSES, N, box_of_cell, candidates_mask, col_o
 /// Every technique, ordered from easiest to hardest. The enum, `ALL` and
 /// `name()` all come from this one list, so none can fall behind another.
 macro_rules! techniques {
-    ($($variant:ident => $name:literal,)+) => {
+    ($($(#[$doc:meta])* $variant:ident => $name:literal,)+) => {
         /// Solving techniques, ordered from easiest to hardest.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum Technique {
-            $($variant,)+
+            $($(#[$doc])* $variant,)+
         }
 
         impl Technique {

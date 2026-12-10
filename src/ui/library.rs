@@ -244,9 +244,9 @@ mod tests {
     }
 
     /// The map drawn at the minimum size, with the highlight on `at`:
-    /// the highlighted row's text, the number of cells with the highlight
-    /// background on it, the click targets and the popup's inner area.
-    fn highlighted_row(at: Technique) -> (String, usize, Vec<Hit>, Rect) {
+    /// the number of cells with the highlight background on the
+    /// highlighted row, the click targets and the popup's inner area.
+    fn highlighted_row(at: Technique) -> (usize, Vec<Hit>, Rect) {
         let app = reading(Library::Map { at });
         let mut terminal = Terminal::new(TestBackend::new(MIN_W, MIN_H)).unwrap();
         let mut hits = Vec::new();
@@ -257,21 +257,29 @@ mod tests {
         let open = Some(Action::LibraryOpen(at));
         let own = hits.iter().find(|h| h.action == open).unwrap().rect;
         let y = own.y;
-        let row: String = (0..MIN_W).map(|x| buf[(x, y)].symbol()).collect();
         let lit = (0..MIN_W).filter(|&x| buf[(x, y)].bg == SEL_BG).count();
-        (row, lit, hits, inner)
+        (lit, hits, inner)
     }
 
     #[test]
     fn every_map_column_s_highlight_is_as_wide() {
         let firsts: Vec<Technique> = Difficulty::ALL.iter().map(|&d| column(d)[0]).collect();
         let mut counts = Vec::new();
+        let mut first = None;
         for &t in &firsts {
-            let (_, lit, _, _) = highlighted_row(t);
+            let (lit, hits, inner) = highlighted_row(t);
             counts.push(lit);
+            first.get_or_insert((hits, inner));
         }
         assert!(counts.windows(2).all(|w| w[0] == w[1]), "{counts:?}");
-        let (_, _, hits, inner) = highlighted_row(firsts[0]);
+        let (hits, inner) = first.unwrap();
+        for &t in Technique::ALL {
+            let width = heading(t).chars().count();
+            assert!(
+                width <= usize::from(super::COL_W - 2),
+                "{t:?}: {width} wide"
+            );
+        }
         for &t in Technique::ALL {
             let rect = hits
                 .iter()
