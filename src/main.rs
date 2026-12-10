@@ -105,22 +105,32 @@ fn install_panic_hook() {
     }));
 }
 
+/// How long the event loop gets to leave after the first signal.
+#[cfg(unix)]
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+
 /// SIGTERM, SIGINT or SIGHUP (e.g. from `kill`) asks the event loop to
 /// stop, so the game is saved, with its clock, and the terminal restored on
-/// the way out. A second signal before that's done (the loop is stuck, say)
-/// exits at once. Closing the window doesn't get this far: its SIGHUP comes
+/// the way out. Further signals while that happens change nothing. If the
+/// loop is stuck and hasn't left after `SHUTDOWN_GRACE`, the game exits
+/// anyway. Closing the window doesn't get this far: its SIGHUP comes
 /// with a hang-up that has crossterm spinning before the flag is looked at,
 /// and `exit_if_terminal_vanishes` ends the game instead.
 #[cfg(unix)]
 fn stop_on_signals() -> io::Result<Arc<AtomicBool>> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
     let stop = Arc::new(AtomicBool::new(false));
-    for signal in [SIGTERM, SIGINT, SIGHUP] {
-        // Registered first, so it sees the flag as the previous signal
-        // left it.
-        signal_hook::flag::register_conditional_shutdown(signal, 1, Arc::clone(&stop))?;
-        signal_hook::flag::register(signal, Arc::clone(&stop))?;
-    }
+    let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGINT, SIGHUP])?;
+    let flag = Arc::clone(&stop);
+    thread::Builder::new()
+        .name("signals".into())
+        .spawn(move || {
+            if signals.forever().next().is_some() {
+                flag.store(true, Ordering::Relaxed);
+                thread::sleep(SHUTDOWN_GRACE);
+                std::process::exit(1);
+            }
+        })?;
     Ok(stop)
 }
 
@@ -142,7 +152,8 @@ fn exit_if_terminal_vanishes() {
     if !io::stdin().is_terminal() {
         return; // input comes from /dev/tty some other way; nothing to watch
     }
-    thread::spawn(|| {
+    // If no thread can be started the game goes without a watcher.
+    let _ = thread::Builder::new().name("hangup".into()).spawn(|| {
         #[cfg(unix)]
         {
             if wait_for_hangup().is_ok() {
@@ -285,14 +296,19 @@ fn event_loop(
             // milliseconds, so the board is simply the next thing drawn.
             // On a thread of its own so a panicking worker can't take the
             // game down with it.
-            let dealt = match thread::spawn(move || deal::deal(level, &mut rand::rng())).join() {
-                Ok(d) => d,
+            let worker = thread::Builder::new()
+                .name("deal".into())
+                .spawn(move || deal::deal(level, &mut rand::rng()));
+            let dealt = match worker.map(thread::JoinHandle::join) {
+                Ok(Ok(d)) => d,
                 // A worker panicked: deal here instead, and repaint over
                 // the panic message it printed.
-                Err(_) => {
+                Ok(Err(_)) => {
                     term.clear()?;
                     deal::deal(level, &mut rand::rng())
                 }
+                // No thread could be started: deal here, nothing to repaint.
+                Err(_) => deal::deal(level, &mut rand::rng()),
             };
             app.start_game(Game::new(level, dealt.puzzle, dealt.solution));
             dirty = true;
