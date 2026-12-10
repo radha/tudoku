@@ -13,9 +13,7 @@ use ratatui::{
 
 use std::time::Duration;
 
-use crate::app::{
-    Action, App, Ask, BoardAction, EXAMPLE_STAGES, MenuRow, Overlay, Scroll, TutorStage,
-};
+use crate::app::{Action, App, Ask, BoardAction, EXAMPLE_STAGES, MenuRow, Overlay, TutorStage};
 use crate::deal::Difficulty;
 use crate::game::Game;
 use crate::sudoku::{box_of, idx};
@@ -132,20 +130,6 @@ pub fn hit_at(hits: &[Hit], x: u16, y: u16) -> Option<Action> {
         .rev()
         .find(|h| h.rect.contains(Position { x, y }))
         .and_then(|h| h.action)
-}
-
-/// Rows a notch of the mouse wheel scrolls a lesson's steps, or a step.
-const WHEEL_ROWS: i8 = 3;
-
-/// What the mouse wheel does at `(x, y)` on a screen `area`, up or down:
-/// over the side panel, where a lesson sits beside its example or the
-/// tutor shows a step, it scrolls them. With neither there, or a popup
-/// over it, the app lets it go.
-pub fn wheel_at(area: Rect, x: u16, y: u16, up: bool) -> Option<Action> {
-    let drawn = fits(area);
-    let over = lesson_pane(area).contains(Position { x, y });
-    let rows = if up { -WHEEL_ROWS } else { WHEEL_ROWS };
-    (drawn && over).then_some(Action::ScrollLesson(Scroll::Rows(rows)))
 }
 
 // ------------------------------------------------------------ helpers
@@ -1144,7 +1128,15 @@ fn draw_buttons(frame: &mut Frame, game: &Game, x: u16, y: u16, hits: &mut Vec<H
     }
 }
 
-fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut Vec<Hit>) {
+/// Your game, or the tutor's worked example in its place. Returns the
+/// pane the wheel scrolls, if one does.
+fn draw_game(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    game: &Game,
+    hits: &mut Vec<Hit>,
+) -> Option<Rect> {
     // Board on the left, number pad + action buttons in a side panel on the
     // right, centered together as one block. This pins the required
     // terminal height to the board's own height instead of stacking the
@@ -1165,8 +1157,7 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
     if let Some((ex, stage)) = example {
         let header = tutor::explain_header(ex.step.technique, stage);
         let at = (stage, app.lesson_scroll);
-        draw_explain(frame, area, header, ex, at, false, hits);
-        return;
+        return draw_explain(frame, area, header, ex, at, false, hits);
     }
     let focus = step
         .filter(|&(_, stage)| stage == TutorStage::ShowMe)
@@ -1194,12 +1185,13 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
     push_cell_hits(hits, ox, oy);
 
     let panel_x = ox + BOARD_W + PANEL_GAP;
-    match &app.tutor {
+    let wheel = match &app.tutor {
         // Explaining, the tutor takes the whole side panel (drawn above,
         // beside its example). It keeps it while paused, as a bare frame,
         // so nothing jumps about.
         Some(t) if matches!(t.stage, TutorStage::Explain { .. }) => {
             tutor::draw_pane_frame(frame, Rect::new(panel_x, oy, PANEL_W, BOARD_H));
+            None
         }
         // Otherwise it takes the buttons' place, and the number pad moves
         // up to the board's top to give it the rest of the board's height.
@@ -1209,8 +1201,9 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
             let pane = Rect::new(panel_x, pane_y, PANEL_W, oy + BOARD_H - pane_y);
             if game.paused {
                 tutor::draw_pane_frame(frame, pane);
+                None
             } else {
-                tutor::draw_pane(frame, pane, t, app.lesson_scroll, hits);
+                tutor::draw_pane(frame, pane, t, app.lesson_scroll, hits)
             }
         }
         None => {
@@ -1218,8 +1211,9 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
             draw_numpad(frame, game, panel_x, panel_y, hits);
             let buttons_y = panel_y + DIGIT_GRID_H + PANEL_GROUP_GAP;
             draw_buttons(frame, game, panel_x, buttons_y, hits);
+            None
         }
-    }
+    };
 
     draw_footer(
         frame,
@@ -1237,6 +1231,7 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
             ("q", "quit"),
         ],
     );
+    wheel
 }
 
 /// The two header lines over the board, and the divider under them when
@@ -1288,7 +1283,8 @@ fn lesson_pane(area: Rect) -> Rect {
 /// The tutor's explain screen, or a `library` lesson: `header`, the worked
 /// example at `stage` in place of a board, the lesson beside it, its steps
 /// scrolled `scroll` rows, with the tutor's or the library's keys and the
-/// scroll keys when the steps scroll, and the same keys under it.
+/// scroll keys when the steps scroll, and the same keys under it. Returns
+/// the lesson's pane if its steps scroll.
 fn draw_explain(
     frame: &mut Frame,
     area: Rect,
@@ -1297,11 +1293,9 @@ fn draw_explain(
     (stage, scroll): (u8, usize),
     library: bool,
     hits: &mut Vec<Hit>,
-) {
+) -> Option<Rect> {
     let t = example.step.technique;
-    let Some(steps) = tutor::steps_view(t, library) else {
-        return;
-    };
+    let steps = tutor::steps_view(t, library)?;
     let keys: &[tutor::Key] = if library {
         &tutor::LIBRARY_KEYS
     } else {
@@ -1326,12 +1320,23 @@ fn draw_explain(
     tutor::draw_lesson(frame, pane, t, steps, (stage, scroll), &keys, hits);
     let pairs: Vec<(&str, &str)> = keys.iter().map(|k| (k.key, k.what)).collect();
     draw_footer(frame, area, &pairs);
+    steps.scrolls().then_some(pane)
 }
 
 // ------------------------------------------------------------ main render
 
-/// Draw the whole screen; return click targets for the event loop.
-pub fn render(frame: &mut Frame, app: &App) -> Vec<Hit> {
+/// What a frame drew that the event loop goes by.
+pub struct Drawn {
+    /// The click targets.
+    pub hits: Vec<Hit>,
+    /// The pane that scrolls on this frame: the lesson beside a worked
+    /// example, or the tutor's step on Show me. `None` when nothing
+    /// scrolls, or a popup is over it.
+    pub wheel: Option<Rect>,
+}
+
+/// Draw the whole screen; return what the event loop needs of it.
+pub fn render(frame: &mut Frame, app: &App) -> Drawn {
     // A game frame registers about a hundred click areas.
     let mut hits = Vec::with_capacity(100);
     let area = frame.area();
@@ -1342,23 +1347,27 @@ pub fn render(frame: &mut Frame, app: &App) -> Vec<Hit> {
 
     if !fits(area) {
         draw_too_small(frame, area);
-        return hits;
+        return Drawn { hits, wheel: None };
     }
 
-    match (&app.game, app.library) {
+    let mut wheel = match (&app.game, app.library) {
         (Some(game), _) => draw_game(frame, area, app, game, &mut hits),
         (None, Some(shown)) => {
             let covered = !app.overlays.is_empty();
-            library::draw_library(frame, area, shown, app.lesson_scroll, covered, &mut hits);
+            library::draw_library(frame, area, shown, app.lesson_scroll, covered, &mut hits)
         }
-        (None, None) => draw_title(frame, area, app, &mut hits),
-    }
+        (None, None) => {
+            draw_title(frame, area, app, &mut hits);
+            None
+        }
+    };
     // Only the top popup is drawn: nothing under it can be used anyway,
     // and half-covered frames would peek out around it.
     if let Some(overlay) = app.top() {
         draw_overlay(frame, area, app, overlay, &mut hits);
+        wheel = None;
     }
-    hits
+    Drawn { hits, wheel }
 }
 
 #[cfg(test)]
@@ -1379,11 +1388,17 @@ mod tests {
         app
     }
 
-    pub(super) fn draw(app: &App, w: u16, h: u16) -> (Vec<String>, Vec<Hit>) {
+    /// `app` drawn `w` x `h`: what the terminal shows, and what `render`
+    /// returned.
+    pub(super) fn render_on(app: &App, w: u16, h: u16) -> (Buffer, Drawn) {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-        let mut hits = Vec::new();
-        terminal.draw(|f| hits = render(f, app)).unwrap();
-        let buf = terminal.backend().buffer();
+        let mut drawn = None;
+        terminal.draw(|f| drawn = Some(render(f, app))).unwrap();
+        (terminal.backend().buffer().clone(), drawn.unwrap())
+    }
+
+    pub(super) fn draw(app: &App, w: u16, h: u16) -> (Vec<String>, Vec<Hit>) {
+        let (buf, drawn) = render_on(app, w, h);
         let lines = (0..buf.area.height)
             .map(|y| {
                 (0..buf.area.width)
@@ -1391,7 +1406,7 @@ mod tests {
                     .collect::<String>()
             })
             .collect();
-        (lines, hits)
+        (lines, drawn.hits)
     }
 
     pub(super) fn text(lines: &[String]) -> String {
@@ -1626,6 +1641,71 @@ mod tests {
                 "{overlay:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_wheel_scrolls_only_what_scrolls() {
+        let wheel = |app: &App| render_on(app, W, 50).1.wheel;
+        let area = Rect::new(0, 0, W, 50);
+        let reading = |library| {
+            let mut app = App::new(Store::none());
+            app.library = Some(library);
+            app
+        };
+        let helped = |app| with_overlay(app, Overlay::Help);
+        let paused = |mut app: App| {
+            app.pause();
+            app
+        };
+        // Nothing scrolls on the title, your game, the tutor's first
+        // words, a step it shows whole, or the library's map, popup or not.
+        let mut still = vec![App::new(Store::none()), app_with_game()];
+        for presses in [1, 2, 4] {
+            let mut app = app_with_game();
+            for _ in 0..presses {
+                app.apply(Action::Tutor);
+            }
+            still.push(app);
+        }
+        let map = Library::Map {
+            at: Technique::Skyscraper,
+        };
+        still.extend([reading(map), helped(reading(map))]);
+        for (k, app) in still.iter().enumerate() {
+            assert_eq!(wheel(app), None, "screen {k}");
+        }
+        // A lesson scrolls beside its example, in the tutor and in the
+        // library, when its steps are too long for their window; not on
+        // a screen too small to draw it, under a popup or while paused.
+        for (t, scrolls) in [(Technique::BugPlusN, true), (Technique::NakedPair, false)] {
+            for library in [false, true] {
+                let view = tutor::steps_view(t, library).unwrap();
+                assert_eq!(view.scrolls(), scrolls, "{t:?} in the library: {library}");
+                let lesson = || {
+                    if library {
+                        reading(Library::Lesson { at: t, stage: 0 })
+                    } else {
+                        tutor::tests::app_explaining(t, 0)
+                    }
+                };
+                let want = scrolls.then_some(lesson_pane(area));
+                assert_eq!(wheel(&lesson()), want, "{t:?} in the library: {library}");
+                let small = render_on(&lesson(), MIN_W - 1, MIN_H).1.wheel;
+                assert_eq!(small, None, "{t:?}");
+                assert_eq!(wheel(&helped(lesson())), None, "{t:?}");
+                if !library {
+                    assert_eq!(wheel(&paused(lesson())), None, "{t:?}");
+                }
+            }
+        }
+        // So does a step too long for the Show me pane, under the pad.
+        let (ox, oy) = board_origin(area);
+        let top = oy + DIGIT_GRID_H + PANEL_GROUP_GAP;
+        let pane = Rect::new(ox + BOARD_W + PANEL_GAP, top, PANEL_W, oy + BOARD_H - top);
+        let long = || tutor::tests::long_step_app(NoteMode::Full);
+        assert_eq!(wheel(&long()), Some(pane));
+        assert_eq!(wheel(&helped(long())), None);
+        assert_eq!(wheel(&paused(long())), None);
     }
 
     #[test]
@@ -2007,7 +2087,7 @@ mod tests {
             {
                 let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
                 let mut hits = Vec::new();
-                terminal.draw(|f| hits = render(f, &app)).unwrap();
+                terminal.draw(|f| hits = render(f, &app).hits).unwrap();
                 let buf = terminal.backend().buffer();
                 // The popup swallows clicks on itself.
                 let r = hits

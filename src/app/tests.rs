@@ -5,7 +5,7 @@ use crate::sudoku::{Board, CELLS, idx, parse_board, solve_one, test_board};
 use crate::tutor::examples;
 use crate::ui::tutor::tests::long_step_app;
 use crate::ui::{self, hit_at};
-use ratatui::{Terminal, backend::TestBackend, layout::Rect};
+use ratatui::{Terminal, backend::TestBackend};
 
 fn app_with_game(level: Difficulty) -> App {
     let mut app = App::new(Store::none());
@@ -27,16 +27,21 @@ fn key_mods(app: &mut App, code: KeyCode, mods: KeyModifiers) -> bool {
 /// Render like the event loop does and click at `(x, y)`.
 fn click(app: &mut App, x: u16, y: u16) {
     let screen = render(app);
-    let action = hit_at(&screen.1, x, y);
+    let action = hit_at(&screen.1.hits, x, y);
     if let Some(action) = action {
         app.apply(action);
     }
 }
 
-fn render(app: &App) -> (String, Vec<ui::Hit>) {
-    let mut term = Terminal::new(TestBackend::new(110, 44)).unwrap();
-    let mut hits = Vec::new();
-    term.draw(|f| hits = ui::render(f, app)).unwrap();
+fn render(app: &App) -> (String, ui::Drawn) {
+    render_at(app, 110, 44)
+}
+
+/// `app` drawn `w` x `h`: the screen's text, and what `render` returned.
+fn render_at(app: &App, w: u16, h: u16) -> (String, ui::Drawn) {
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    let mut drawn = None;
+    term.draw(|f| drawn = Some(ui::render(f, app))).unwrap();
     let buf = term.backend().buffer();
     let text = (0..buf.area.height)
         .map(|y| {
@@ -46,7 +51,7 @@ fn render(app: &App) -> (String, Vec<ui::Hit>) {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    (text, hits)
+    (text, drawn.unwrap())
 }
 
 fn solve(app: &mut App) {
@@ -144,7 +149,7 @@ fn pause_resumes_on_a_click_anywhere_and_the_click_never_reaches_the_board() {
 fn level_picker_closes_on_outside_click_but_not_inside() {
     let mut app = app_with_game(Difficulty::Easy);
     key(&mut app, KeyCode::Char('d'));
-    let (_, hits) = render(&app);
+    let hits = render(&app).1.hits;
     // The popup's own frame: clicking it must not dismiss the picker.
     let frame = hits
         .iter()
@@ -942,7 +947,7 @@ fn six_enter_or_a_click_opens_the_map_at_the_first_technique() {
     assert_eq!(app.library, map);
 
     let mut app = title();
-    let (_, hits) = render(&app);
+    let hits = render(&app).1.hits;
     let row = hits
         .iter()
         .find(|h| h.action == Some(Action::OpenLibrary))
@@ -955,7 +960,7 @@ fn six_enter_or_a_click_opens_the_map_at_the_first_technique() {
 fn the_in_game_picker_has_no_library() {
     let mut app = app_with_game(Difficulty::Easy);
     key(&mut app, KeyCode::Char('d'));
-    let (screen, hits) = render(&app);
+    let (screen, ui::Drawn { hits, .. }) = render(&app);
     assert!(!screen.contains("Library"), "{screen}");
     assert!(screen.contains("keys 1-5"));
     assert!(hits.iter().all(|h| h.action != Some(Action::OpenLibrary)));
@@ -1338,7 +1343,7 @@ fn the_level_picker_asks_too_and_a_click_answers() {
         app.overlays,
         [Overlay::Confirm(Ask::NewGame(Difficulty::Hard))]
     );
-    let (screen, hits) = render(&app);
+    let (screen, ui::Drawn { hits, .. }) = render(&app);
     assert!(screen.contains("Deal a fresh Hard puzzle?"), "{screen}");
     assert!(
         screen.contains("Your Easy game so far will be lost."),
@@ -1702,8 +1707,7 @@ fn a_new_lesson_starts_at_the_top_and_an_overlay_keeps_the_place() {
 fn the_wheel_over_the_lesson_scrolls_it() {
     let t = longest_lesson();
     let mut app = reading(t);
-    let (screen, _) = render(&app);
-    let area = Rect::new(0, 0, 110, 44);
+    let (screen, drawn) = render(&app);
     // A point in the pane: its scroll keys' line.
     let y = screen.lines().position(|l| l.contains("PgUp PgDn  scroll"));
     let y = y.expect("the steps scroll");
@@ -1714,7 +1718,7 @@ fn the_wheel_over_the_lesson_scrolls_it() {
         .chars()
         .position(|c| c == 'P');
     let (x, y) = (x.unwrap() as u16, y as u16);
-    let wheel = |up| ui::wheel_at(area, x, y, up);
+    let wheel = |up| crate::wheel_action(drawn.wheel, x, y, up);
     let Some(Action::ScrollLesson(Scroll::Rows(n))) = wheel(false) else {
         panic!("{:?}", wheel(false))
     };
@@ -1727,9 +1731,9 @@ fn the_wheel_over_the_lesson_scrolls_it() {
     // Over the example board it does nothing, and nothing anywhere on
     // a screen too small to draw the lesson.
     let top = screen.lines().position(|l| l.contains('┏')).unwrap() as u16;
-    assert_eq!(ui::wheel_at(area, 10, top + 5, false), None);
-    let small = Rect::new(0, 0, ui::MIN_W - 1, ui::MIN_H);
-    assert_eq!(ui::wheel_at(small, x, y, false), None);
+    assert_eq!(crate::wheel_action(drawn.wheel, 10, top + 5, false), None);
+    let small = render_at(&app, ui::MIN_W - 1, ui::MIN_H).1.wheel;
+    assert_eq!(crate::wheel_action(small, x, y, false), None);
     // Under Help, the steps stay put.
     app.apply(Action::OpenHelp);
     app.apply(wheel(false).unwrap());
@@ -1770,7 +1774,7 @@ fn page_keys_scroll_show_me_no_further_than_it_goes() {
     assert_eq!(app.lesson_scroll, 0);
     // A notch of the wheel over the side panel: here, on its edge that
     // says there is more below.
-    let (screen, _) = render(&app);
+    let (screen, drawn) = render(&app);
     let y = screen.lines().position(|l| l.contains("↓ more"));
     let y = y.expect("more below");
     let x = screen
@@ -1780,10 +1784,9 @@ fn page_keys_scroll_show_me_no_further_than_it_goes() {
         .chars()
         .position(|c| c == '↓');
     let (x, y) = (x.unwrap() as u16, y as u16);
-    let area = Rect::new(0, 0, 110, 44);
-    app.apply(ui::wheel_at(area, x, y, false).unwrap());
+    app.apply(crate::wheel_action(drawn.wheel, x, y, false).unwrap());
     assert_eq!(app.lesson_scroll, 3);
-    app.apply(ui::wheel_at(area, x, y, true).unwrap());
+    app.apply(crate::wheel_action(drawn.wheel, x, y, true).unwrap());
     assert_eq!(app.lesson_scroll, 0);
 
     // A step that shows whole has nothing to scroll.

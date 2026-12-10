@@ -238,14 +238,14 @@ fn step_view(tutor: &Tutor, step: &Step) -> ShowMeView {
 }
 
 /// Draw the pane into `area`, a step's text scrolled `scroll` rows. Each
-/// key line is also a click target.
+/// key line is also a click target. Returns `area` if the text scrolls.
 pub(super) fn draw_pane(
     frame: &mut Frame,
     area: Rect,
     tutor: &Tutor,
     scroll: usize,
     hits: &mut Vec<Hit>,
-) {
+) -> Option<Rect> {
     let shown = match (&tutor.advice, tutor.stage) {
         (Advice::Step(step), TutorStage::ShowMe) => Some(step),
         _ => None,
@@ -265,7 +265,7 @@ pub(super) fn draw_pane(
         lines.push(edge(at < view.scroll_max(), "↓ more"));
         let keys = lesson_keys(&step_keys(tutor), view.scrolls());
         put_keys(frame, area, inner, lines, &keys, hits);
-        return;
+        return view.scrolls().then_some(area);
     }
 
     let ink = Style::default().fg(INK);
@@ -321,6 +321,7 @@ pub(super) fn draw_pane(
     };
     lines.push(Line::from(""));
     put_keys(frame, area, inner, lines, &keys, hits);
+    None
 }
 
 /// Draw `lines` and then `keys` into the pane's `inner` area, each key a

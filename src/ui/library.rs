@@ -40,7 +40,8 @@ const INDENT: &str = " ";
 
 /// Draw the library: the map, or a lesson beside its worked example, with
 /// the steps scrolled `scroll` rows. A map `covered` by a popup keeps only
-/// its header: the rest would just peek out around it.
+/// its header: the rest would just peek out around it. Returns the
+/// lesson's pane if its steps scroll.
 pub(super) fn draw_library(
     frame: &mut Frame,
     area: Rect,
@@ -48,7 +49,7 @@ pub(super) fn draw_library(
     scroll: usize,
     covered: bool,
     hits: &mut Vec<Hit>,
-) {
+) -> Option<Rect> {
     match library {
         Library::Lesson { at, stage } => match example(at) {
             Some(ex) => {
@@ -60,12 +61,13 @@ pub(super) fn draw_library(
                 );
                 let top = badges(Span::styled(rest, Style::default().fg(MUTED)));
                 let header = (top, stage_line(at, stage));
-                draw_explain(frame, area, header, ex, (stage, scroll), true, hits);
+                return draw_explain(frame, area, header, ex, (stage, scroll), true, hits);
             }
             None => draw_map(frame, area, at, covered, hits),
         },
         Library::Map { at } => draw_map(frame, area, at, covered, hits),
     }
+    None
 }
 
 /// The header's first line: the TUDOKU and LIBRARY badges, then `rest`.
@@ -235,7 +237,7 @@ mod tests {
         let app = reading(Library::Map { at });
         let mut terminal = Terminal::new(TestBackend::new(MIN_W, MIN_H)).unwrap();
         let mut hits = Vec::new();
-        terminal.draw(|f| hits = render(f, &app)).unwrap();
+        terminal.draw(|f| hits = render(f, &app).hits).unwrap();
         let buf = terminal.backend().buffer();
         let popup = hits.iter().find(|h| h.action.is_none()).unwrap().rect;
         let inner = Rect::new(popup.x + 2, popup.y + 1, popup.width - 4, popup.height - 2);

@@ -25,9 +25,13 @@ use crossterm::{
     style::Print,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use ratatui::{Terminal, backend::CrosstermBackend, layout::Rect};
+use ratatui::{
+    Terminal,
+    backend::CrosstermBackend,
+    layout::{Position, Rect},
+};
 
-use crate::app::App;
+use crate::app::{Action, App, Scroll};
 use crate::deal::Difficulty;
 use crate::game::Game;
 use crate::logic::Technique;
@@ -268,10 +272,10 @@ fn event_loop(
     app: &mut App,
     stop: &AtomicBool,
 ) -> io::Result<()> {
-    // What the last frame drew: its click targets, and its size, which
-    // says where the wheel scrolls.
+    // What the last frame drew: its click targets, and the pane the
+    // wheel scrolls, if one does.
     let mut hits = Vec::new();
-    let mut drawn = Rect::default();
+    let mut wheel = None;
     // Redraw after anything that can change the screen, and when something
     // that depends on time changes what's showing (the clock's whole
     // second, a header message expiring), not on a fixed tick.
@@ -332,10 +336,8 @@ fn event_loop(
         if dirty || Shown::of(app) != shown {
             term.draw(|f| {
                 // One size query per frame: the one `draw` already made.
-                let area = f.area();
-                app.set_fits(ui::fits(area));
-                hits = ui::render(f, app);
-                drawn = area;
+                app.set_fits(ui::fits(f.area()));
+                ui::Drawn { hits, wheel } = ui::render(f, app);
             })?;
             shown = Shown::of(app);
             dirty = false;
@@ -359,7 +361,7 @@ fn event_loop(
                 ) =>
             {
                 let up = m.kind == MouseEventKind::ScrollUp;
-                ui::wheel_at(drawn, m.column, m.row, up)
+                wheel_action(wheel, m.column, m.row, up)
             }
             Event::FocusLost => {
                 app.set_focus(false);
@@ -385,6 +387,18 @@ fn event_loop(
         }
     }
     Ok(())
+}
+
+/// Rows a notch of the mouse wheel scrolls a lesson's steps, or a step.
+const WHEEL_ROWS: i8 = 3;
+
+/// What a notch of the wheel at `(x, y)`, up or down, does: it scrolls
+/// the pane the last frame drew as the one that scrolls (`wheel`) when it
+/// is over it, and does nothing anywhere else, not even redraw.
+fn wheel_action(wheel: Option<Rect>, x: u16, y: u16, up: bool) -> Option<Action> {
+    let over = wheel.is_some_and(|pane| pane.contains(Position { x, y }));
+    let rows = if up { -WHEEL_ROWS } else { WHEEL_ROWS };
+    over.then_some(Action::ScrollLesson(Scroll::Rows(rows)))
 }
 
 /// The longest the loop sleeps: the stop flag (set by a signal) is only
