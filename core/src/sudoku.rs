@@ -194,24 +194,8 @@ impl Solver {
     }
 
     /// Fill the board, leaving it filled if that works and as it was if
-    /// not.
-    fn solve(&mut self) -> bool {
-        let (cell, mask) = match self.mrv_cell() {
-            None => return true,
-            Some((_, 0)) => return false,
-            Some(cm) => cm,
-        };
-        for v in (1..=9u8).filter(|v| mask & (1 << v) != 0) {
-            self.place(cell, v);
-            if self.solve() {
-                return true;
-            }
-            self.lift(cell);
-        }
-        false
-    }
-
-    fn fill_random<R: Rng>(&mut self, rng: &mut R) -> bool {
+    /// not. `order` arranges each cell's candidates before they are tried.
+    fn fill(&mut self, order: &mut impl FnMut(&mut [u8])) -> bool {
         let (cell, mask) = match self.mrv_cell() {
             None => return true,
             Some((_, 0)) => return false,
@@ -224,10 +208,10 @@ impl Solver {
             n += 1;
         }
         let cands = &mut cands[..n];
-        cands.shuffle(rng);
+        order(cands);
         for &v in cands.iter() {
             self.place(cell, v);
-            if self.fill_random(rng) {
+            if self.fill(order) {
                 return true;
             }
             self.lift(cell);
@@ -245,13 +229,13 @@ pub fn is_unique(puzzle: &Board) -> bool {
 /// Solve the puzzle, returning the first solution found (if any).
 pub fn solve_one(board: &Board) -> Option<Board> {
     let mut solver = Solver::new(board);
-    solver.solve().then_some(solver.board)
+    solver.fill(&mut |_| {}).then_some(solver.board)
 }
 
 /// Build a random complete grid with shuffled DFS.
 pub fn full_solution<R: Rng>(rng: &mut R) -> Board {
     let mut solver = Solver::new(&[0; CELLS]);
-    solver.fill_random(rng);
+    solver.fill(&mut |cands| cands.shuffle(rng));
     solver.board
 }
 
@@ -268,7 +252,7 @@ mod propagate {
     /// is consistent) and the digits each house already holds.
     #[derive(Clone, Copy)]
     pub struct State {
-        pub cands: [u16; CELLS],
+        cands: [u16; CELLS],
         done: [u16; 3 * N],
     }
 
@@ -286,17 +270,16 @@ mod propagate {
     }
 
     /// Cells holding a single candidate, whose digit is therefore forced.
-    /// A cell is queued when it starts there or gets there, so at most
-    /// twice.
-    pub struct Queue {
-        cells: [u8; 2 * CELLS],
+    /// A cell reaches one candidate once, so it is queued at most once.
+    struct Queue {
+        cells: [u8; CELLS],
         len: usize,
     }
 
     impl Queue {
-        pub fn new() -> Queue {
+        fn new() -> Queue {
             Queue {
-                cells: [0; 2 * CELLS],
+                cells: [0; CELLS],
                 len: 0,
             }
         }
@@ -309,7 +292,7 @@ mod propagate {
 
     /// Fill cell `i` with `v`, striking `v` from its peers. False when a
     /// peer is left with nothing.
-    pub fn assign(s: &mut State, queue: &mut Queue, i: usize, v: u8) -> bool {
+    fn assign(s: &mut State, queue: &mut Queue, i: usize, v: u8) -> bool {
         let bit = 1u16 << v;
         s.cands[i] = 0;
         let [r, c, b] = HOUSE_OF[i].map(usize::from);
@@ -333,7 +316,7 @@ mod propagate {
     }
 
     /// Fill every forced cell, and those that force. False on a dead end.
-    pub fn run(s: &mut State, queue: &mut Queue) -> bool {
+    fn run(s: &mut State, queue: &mut Queue) -> bool {
         while queue.len > 0 {
             queue.len -= 1;
             let i = usize::from(queue.cells[queue.len]);
@@ -348,7 +331,7 @@ mod propagate {
     /// Fill every cell that is forced, by having a single candidate or by
     /// being the one place left for a digit in a house, wherever it is.
     /// False on a dead end: a cell, or a house's digit, with nowhere to go.
-    pub fn settle(s: &mut State) -> bool {
+    fn settle(s: &mut State) -> bool {
         let mut queue = Queue::new();
         for (i, &m) in s.cands.iter().enumerate() {
             if m != 0 && m & (m - 1) == 0 {
@@ -409,14 +392,15 @@ mod propagate {
             return true;
         };
         let mask = s.cands[cell];
-        (1..=9u8).filter(|v| mask & (1 << v) != 0).any(|v| {
-            let mut next = *s;
-            let mut queue = Queue::new();
-            assign(&mut next, &mut queue, cell, v)
-                && run(&mut next, &mut queue)
-                && settle(&mut next)
-                && solvable(&next)
-        })
+        (1..=9u8)
+            .filter(|v| mask & (1 << v) != 0)
+            .any(|v| fits(s, cell, v))
+    }
+
+    /// True when `v` in open cell `cell` leaves the grid solvable.
+    pub fn fits(s: &State, cell: usize, v: u8) -> bool {
+        let mut next = *s;
+        assign(&mut next, &mut Queue::new(), cell, v) && settle(&mut next) && solvable(&next)
     }
 }
 
@@ -459,15 +443,10 @@ fn only_digit_fits(puzzle: &Solver, cell: usize, digit: u8) -> bool {
     });
     let state = propagate::State::new(cands, &puzzle.board);
     // Digits the givens have not ruled out, apart from `digit`.
-    let others = state.cands[cell] & !(1 << digit);
-    (1..=9u8).filter(|v| others & (1 << v) != 0).all(|v| {
-        let mut next = state;
-        let mut queue = propagate::Queue::new();
-        !(propagate::assign(&mut next, &mut queue, cell, v)
-            && propagate::run(&mut next, &mut queue)
-            && propagate::settle(&mut next)
-            && propagate::solvable(&next))
-    })
+    let others = puzzle.candidates(cell) & !(1 << digit);
+    (1..=9u8)
+        .filter(|v| others & (1 << v) != 0)
+        .all(|v| !propagate::fits(&state, cell, v))
 }
 
 /// Parse an 81-character string of digits (`0` or `.` for empty).
