@@ -14,9 +14,9 @@ use ratatui::{
 };
 
 use super::{
-    ACCENT, BAND_BG, BG, BOARD_H, BOARD_W, BRIGHT, CELL_H, CELL_W, DIM, ERR_BG, GREEN, GRID_THIN,
-    Hit, INK, MUTED, NOTE, NOTE_SEL, PANEL_W, PAT_BG, RED, SEL_BG, SURFACE, VIOLET, WIDE_DIGITS,
-    cell_screen, grid_glyph, popup_block, push_hit,
+    ACCENT, BAND_BG, BG, BOARD_H, BOARD_W, BRIGHT, CELL_H, CELL_W, DIGIT_GRID_H, DIM, ERR_BG,
+    GREEN, GRID_THIN, Hit, INK, MUTED, NOTE, NOTE_SEL, PANEL_GROUP_GAP, PANEL_W, PAT_BG, RED,
+    SEL_BG, SURFACE, VIOLET, WIDE_DIGITS, cell_screen, grid_glyph, popup_block, push_hit,
 };
 use crate::app::{Action, EXAMPLE_STAGES, Scroll, Tutor, TutorStage};
 use crate::logic::{Effect, LinkKind, Role, Step, Technique};
@@ -24,7 +24,7 @@ use crate::sudoku::{Board, CELLS, HOUSES, candidates_mask};
 use crate::tutor::examples::Example;
 use crate::tutor::lessons::{Lesson, lesson};
 use crate::tutor::words::{self, EffectText, LegendKind};
-use crate::tutor::{Advice, NoteMode};
+use crate::tutor::{Advice, NoteMode, rules};
 
 /// Columns of text: the panel's width, less the border and a column of
 /// padding on each side.
@@ -83,32 +83,14 @@ fn para(lines: &mut Vec<Line<'static>>, text: &str, style: Style) {
     );
 }
 
-/// Wrapped `lines` in `style`, at most `room` of them: when some have to
-/// go, the last one kept ends in "…".
-fn cut(mut lines: Vec<String>, room: usize, style: Style) -> Vec<Line<'static>> {
-    let dropping = lines.len() > room;
-    lines.truncate(room);
-    let last = lines.pop().map(|mut last| {
-        if !dropping {
-            return Line::styled(last, style);
-        }
-        // Make room for the "…", a word at a time.
-        while last.chars().count() >= TEXT_W {
-            match last.rfind(' ') {
-                Some(at) => last.truncate(at),
-                None => _ = last.pop(),
-            }
-        }
-        Line::from(vec![
-            Span::styled(last, style),
-            Span::styled("…", Style::default().fg(MUTED)),
-        ])
-    });
-    lines
-        .into_iter()
-        .map(|l| Line::styled(l, style))
-        .chain(last)
-        .collect()
+/// An edge of a window that scrolls: `text`, muted, when there is more
+/// that way, else a blank row.
+fn edge(more: bool, text: &'static str) -> Line<'static> {
+    if more {
+        Line::styled(text, Style::default().fg(MUTED))
+    } else {
+        Line::from("")
+    }
 }
 
 /// A key the pane offers, and what it does.
@@ -202,17 +184,115 @@ pub(super) fn draw_pane_frame(frame: &mut Frame, area: Rect) {
     frame.render_widget(popup_block("Tutor"), area);
 }
 
-/// Draw the pane into `area`. Each key line is also a click target.
-pub(super) fn draw_pane(frame: &mut Frame, area: Rect, tutor: &Tutor, hits: &mut Vec<Hit>) {
-    let title = match (&tutor.advice, tutor.stage) {
-        (Advice::Step(step), TutorStage::Explain { .. } | TutorStage::ShowMe) => {
-            heading(step.technique)
-        }
-        _ => "Tutor".to_string(),
+/// Rows inside the Show me pane's frame: the board's height, less the
+/// number pad over the pane and the gap under the pad.
+const SHOW_ME_ROWS: usize = (BOARD_H - DIGIT_GRID_H - PANEL_GROUP_GAP - 2) as usize;
+
+/// The Show me text as its pane lays it out: the reason, a blank row,
+/// then what the step does, in a window that scrolls when it is too long.
+pub(crate) struct ShowMeView {
+    rows: Vec<Line<'static>>,
+    /// How many rows show at once.
+    pub window: usize,
+}
+
+impl ShowMeView {
+    /// Whether some rows are always out of the window.
+    pub fn scrolls(&self) -> bool {
+        self.rows.len() > self.window
+    }
+
+    /// The furthest the text scrolls: the rows the window can't show.
+    pub fn scroll_max(&self) -> usize {
+        self.rows.len().saturating_sub(self.window)
+    }
+}
+
+/// `None` unless the tutor is showing a step (`Advice::Step` at
+/// `TutorStage::ShowMe`, or at `Explain` without an example).
+pub(crate) fn show_me_view(tutor: &Tutor) -> Option<ShowMeView> {
+    let Advice::Step(step) = &tutor.advice else {
+        return None;
     };
+    let shown = match tutor.stage {
+        TutorStage::ShowMe => true,
+        TutorStage::Explain { .. } => !rules::has_example(&tutor.advice),
+        _ => false,
+    };
+    shown.then(|| step_view(tutor, step))
+}
+
+/// The keys under a step the tutor shows, but for the scroll keys.
+fn step_keys(tutor: &Tutor) -> Vec<Key> {
+    let apply = Key {
+        key: "a",
+        what: "do it for me",
+        action: Action::TutorApply,
+        back: None,
+    };
+    if tutor.can_apply() {
+        vec![apply, BACK]
+    } else {
+        vec![BACK]
+    }
+}
+
+/// How `step` lies in the Show me pane. The window takes the rows the two
+/// edges and the keys leave, less one for the scroll keys' line when the
+/// text needs more.
+fn step_view(tutor: &Tutor, step: &Step) -> ShowMeView {
+    let mut rows = Vec::new();
+    if tutor.mode == NoteMode::PairMarks {
+        para(&mut rows, words::PAIR_MARKS, Style::default().fg(MUTED));
+        rows.push(Line::from(""));
+    }
+    para(&mut rows, &step.why, Style::default().fg(INK));
+    rows.push(Line::from(""));
+    effect_lines(&mut rows, step);
+    let room = SHOW_ME_ROWS - 2 - step_keys(tutor).len();
+    let window = if rows.len() <= room {
+        rows.len()
+    } else {
+        room - 1
+    };
+    ShowMeView { rows, window }
+}
+
+/// Draw the pane into `area`, a step's text scrolled `scroll` rows. Each
+/// key line is also a click target.
+pub(super) fn draw_pane(
+    frame: &mut Frame,
+    area: Rect,
+    tutor: &Tutor,
+    scroll: usize,
+    hits: &mut Vec<Hit>,
+) {
+    // `draw_lesson` explains a strategy that has a worked example;
+    // without one, the explaining is the step itself.
+    let shown = match (&tutor.advice, tutor.stage) {
+        (Advice::Step(step), TutorStage::Explain { .. } | TutorStage::ShowMe) => Some(step),
+        _ => None,
+    };
+    let title = shown.map_or_else(|| "Tutor".to_string(), |step| heading(step.technique));
     let block = popup_block(&title);
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
+
+    // A step's text scrolls between two edges, which say when there is
+    // more that way.
+    if let Some(step) = shown {
+        let view = step_view(tutor, step);
+        let at = scroll.min(view.scroll_max());
+        let mut lines = vec![edge(at > 0, "↑ more")];
+        lines.extend_from_slice(&view.rows[at..at + view.window]);
+        lines.push(edge(at < view.scroll_max(), "↓ more"));
+        let mut keys = step_keys(tutor);
+        if view.scrolls() {
+            keys.insert(0, SCROLL);
+        }
+        put_keys(frame, area, inner, lines, &keys, hits);
+        return;
+    }
 
     let ink = Style::default().fg(INK);
     let muted = Style::default().fg(MUTED);
@@ -269,31 +349,8 @@ pub(super) fn draw_pane(frame: &mut Frame, area: Rect, tutor: &Tutor, hits: &mut
                 },
             ]
         }
-        // `draw_lesson` explains a strategy that has a worked example;
-        // without one, the explaining is the step itself.
-        (Advice::Step(step), TutorStage::Explain { .. } | TutorStage::ShowMe) => {
-            let apply = Key {
-                key: "a",
-                what: "do it for me",
-                action: Action::TutorApply,
-                back: None,
-            };
-            let keys = if tutor.can_apply() {
-                vec![apply, BACK]
-            } else {
-                vec![BACK]
-            };
-            // What the step does always shows in full: a reason too long
-            // for the pane gives way. Blank lines go after the reason and
-            // after what it does.
-            let mut effect = Vec::new();
-            effect_lines(&mut effect, step);
-            let used = lines.len() + 1 + effect.len() + 1 + keys.len();
-            let room = usize::from(inner.height).saturating_sub(used);
-            lines.extend(cut(wrap(&step.why, TEXT_W), room, ink));
-            lines.push(Line::from(""));
-            lines.extend(effect);
-            keys
+        (Advice::Step(_), TutorStage::Explain { .. } | TutorStage::ShowMe) => {
+            unreachable!("a step the tutor shows is drawn above")
         }
         (Advice::WrongDigit(cell), _) => {
             para(&mut lines, &words::wrong_digit(*cell), ink);
@@ -321,7 +378,8 @@ pub(super) fn draw_pane(frame: &mut Frame, area: Rect, tutor: &Tutor, hits: &mut
 /// Draw `lines` and then `keys` into the pane's `inner` area, each key a
 /// click target across the pane; a key's `back` takes clicks on its first
 /// glyph, or word, and the padding either side. The keys stay in view even
-/// if the text runs long. A lesson's text never does: its steps scroll.
+/// if the text runs long. A lesson's and a step's text never do: they
+/// scroll.
 fn put_keys(
     frame: &mut Frame,
     area: Rect,
@@ -527,13 +585,6 @@ pub(super) fn draw_lesson(
     frame.render_widget(block, area);
 
     let muted = Style::default().fg(MUTED);
-    let edge = |more: bool, text: &'static str| {
-        if more {
-            Line::styled(text, muted)
-        } else {
-            Line::from("")
-        }
-    };
     let lit = lesson(t).stage_steps(stage);
     let at = scroll.min(view.scroll_max());
     let mut lines = vec![edge(at > 0, "↑ more")];
@@ -1460,26 +1511,50 @@ pub(crate) mod tests {
     fn effect_text(step: &Step) -> Vec<String> {
         let mut lines = Vec::new();
         effect_lines(&mut lines, step);
+        line_texts(&lines)
+    }
+
+    /// `lines` as text.
+    fn line_texts(lines: &[Line]) -> Vec<String> {
         lines
             .iter()
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect()
     }
 
-    /// Draw `step` in show me at the minimum size, and check the pane
-    /// says in full what it removes or places, and still offers its keys.
-    /// Returns the pane's rows.
-    fn shows_the_effect(game: Game, step: &Step, mode: NoteMode) -> Vec<String> {
-        let app = app_showing(game, step.clone(), mode);
-        let rows = panel_rows(&draw(&app, MIN_W, MIN_H).0, MIN_W);
-        let effect = effect_text(step);
+    /// The rows inside the Show me pane's frame, top to bottom, drawn at
+    /// the minimum size with the text scrolled `at` rows.
+    fn show_me_rows(app: &mut App, at: usize) -> Vec<String> {
+        app.lesson_scroll = at;
+        let (_, oy) = board_origin(Rect::new(0, 0, MIN_W, MIN_H));
+        let top = usize::from(oy + DIGIT_GRID_H + PANEL_GROUP_GAP) + 1;
+        panel_rows(&draw(app, MIN_W, MIN_H).0, MIN_W)[top..top + SHOW_ME_ROWS].to_vec()
+    }
+
+    /// Draw `step` in show me at the minimum size and read it from the
+    /// top of its scroll to the end: nothing is cut with "…", the keys
+    /// stay in view, and what the step removes or places can all be read.
+    /// When the text doesn't scroll, that is all on screen at once.
+    fn shows_the_effect(game: Game, step: &Step, mode: NoteMode) {
+        let mut app = app_showing(game, step.clone(), mode);
+        let view = show_me_view(app.tutor.as_ref().unwrap()).expect("a step on show me");
         let t = step.technique;
+        let mut read = Vec::new();
+        for at in 0..=view.scroll_max() {
+            let rows = show_me_rows(&mut app, at);
+            assert!(
+                !rows.iter().any(|r| r.contains('…')),
+                "{t:?} in {mode:?} at {at} is cut: {rows:#?}"
+            );
+            assert!(rows.iter().any(|r| r == "Esc  back to solving"), "{t:?}");
+            read.truncate(at);
+            read.extend_from_slice(&rows[1..1 + view.window]);
+        }
+        let effect = effect_text(step);
         assert!(
-            rows.windows(effect.len()).any(|w| w == effect.as_slice()),
-            "{t:?} in {mode:?}: {effect:?} not all shown in {rows:#?}"
+            read.windows(effect.len()).any(|w| w == effect.as_slice()),
+            "{t:?} in {mode:?}: {effect:?} not all shown in {read:#?}"
         );
-        assert!(rows.iter().any(|r| r == "Esc  back to solving"), "{t:?}");
-        rows
     }
 
     #[test]
@@ -1489,17 +1564,15 @@ pub(crate) mod tests {
             game.notes = notes;
             game
         };
-        // Every worked example, in both note modes. With your notes filled
-        // in, their reasons fit whole too.
+        // Every worked example, in both note modes.
         for &t in Technique::ALL {
             let ex = example(t).unwrap();
             let solution = solve_one(&ex.values).unwrap();
-            let rows = shows_the_effect(
+            shows_the_effect(
                 game(ex.values, solution, ex.cands),
                 &ex.step,
                 NoteMode::Full,
             );
-            assert!(!rows.iter().any(|r| r.contains('…')), "{t:?}: {rows:#?}");
             shows_the_effect(
                 game(ex.values, solution, [0; CELLS]),
                 &ex.step,
@@ -1528,6 +1601,107 @@ pub(crate) mod tests {
                 }
                 grid.apply(&step);
             }
+        }
+    }
+
+    /// The 82nd puzzle dealt from seed 7, just before the first step that
+    /// removes from 20 cells or more: its board, its solution, the
+    /// solver's candidates there, and the step.
+    fn long_step() -> (Board, Board, [u16; CELLS], Step) {
+        let mut rng = StdRng::seed_from_u64(7);
+        for _ in 0..81 {
+            let solution = full_solution(&mut rng);
+            let _ = dig(&solution, CELLS, &mut rng);
+        }
+        let solution = full_solution(&mut rng);
+        let puzzle = dig(&solution, CELLS, &mut rng);
+        let mut grid = Grid::new(&puzzle);
+        while let Some(step) = grid.next_step() {
+            if let Effect::Eliminate(removals) = &step.effect
+                && removals.len() >= 20
+            {
+                assert_eq!((step.technique, removals.len()), (Technique::Medusa, 34));
+                return (*grid.values(), solution, *grid.cands(), step);
+            }
+            grid.apply(&step);
+        }
+        panic!("no step removes from 20 cells or more");
+    }
+
+    /// Your game with the tutor showing `long_step` on it: your notes are
+    /// the solver's candidates, or none for pair marks.
+    pub(crate) fn long_step_app(mode: NoteMode) -> App {
+        let (values, solution, cands, step) = long_step();
+        let mut game = Game::new(Difficulty::Zen, values, solution);
+        if mode == NoteMode::Full {
+            game.notes = cands;
+        }
+        app_showing(game, step, mode)
+    }
+
+    #[test]
+    fn show_me_scrolls_a_step_too_long_for_the_pane() {
+        for mode in [NoteMode::Full, NoteMode::PairMarks] {
+            let mut app = long_step_app(mode);
+            let tutor = app.tutor.clone().unwrap();
+            let Advice::Step(step) = &tutor.advice else {
+                panic!("a step")
+            };
+            let view = show_me_view(&tutor).expect("a step on show me");
+            let max = view.scroll_max();
+            assert!(max > 0, "{mode:?}");
+            // The text: the pair-marks line and a blank row, the reason, a
+            // blank row, and what the step does.
+            let mut text = Vec::new();
+            if mode == NoteMode::PairMarks {
+                text.extend(wrap(words::PAIR_MARKS, TEXT_W));
+                text.push(String::new());
+            }
+            text.extend(wrap(&step.why, TEXT_W));
+            text.push(String::new());
+            text.extend(effect_text(step));
+            assert_eq!(line_texts(&view.rows), text, "{mode:?}");
+            // An edge row, the window, an edge row, then the keys.
+            let bottom = 1 + view.window;
+            let mut keys = vec!["PgUp PgDn  scroll"];
+            if tutor.can_apply() {
+                keys.push("a    do it for me");
+            }
+            keys.push("Esc  back to solving");
+            let keys_at = bottom + 1..bottom + 1 + keys.len();
+
+            let rows = show_me_rows(&mut app, 0);
+            assert_eq!(rows[0], "", "{mode:?}: {rows:#?}");
+            assert_eq!(rows[1], text[0], "{mode:?}: {rows:#?}");
+            assert_eq!(rows[bottom], "↓ more", "{mode:?}: {rows:#?}");
+            assert_eq!(rows[keys_at.clone()], keys, "{mode:?}: {rows:#?}");
+
+            let rows = show_me_rows(&mut app, max);
+            assert_eq!(rows[0], "↑ more", "{mode:?}: {rows:#?}");
+            assert_eq!(&rows[bottom - 1], text.last().unwrap(), "{mode:?}");
+            assert_eq!(rows[bottom], "", "{mode:?}: {rows:#?}");
+            assert_eq!(rows[keys_at], keys, "{mode:?}: {rows:#?}");
+
+            // Each row of the text as read at each scroll, by its place.
+            let mut read: Vec<Option<String>> = vec![None; text.len()];
+            for at in 0..=max {
+                let rows = show_me_rows(&mut app, at);
+                assert!(
+                    !rows.iter().any(|r| r.contains('…')),
+                    "{mode:?} at {at}: {rows:#?}"
+                );
+                for (k, row) in rows[1..bottom].iter().enumerate() {
+                    let place = &mut read[at + k];
+                    assert!(
+                        place.as_ref().is_none_or(|r| r == row),
+                        "{mode:?}: row {} read {place:?}, then {row:?}",
+                        at + k
+                    );
+                    *place = Some(row.clone());
+                }
+            }
+            let read: Vec<String> = read.into_iter().map(|r| r.expect("no gaps")).collect();
+            assert_eq!(read, text, "{mode:?}: the whole text, once, by scrolling");
         }
     }
 

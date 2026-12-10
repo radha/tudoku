@@ -120,7 +120,8 @@ pub enum Action {
     LibraryTurn(i8),
     /// From a lesson to the map; from the map to the title menu.
     LibraryBack,
-    /// Scroll the steps of the lesson beside a worked example.
+    /// Scroll the steps of the lesson beside a worked example, or the
+    /// text of the step the tutor shows.
     ScrollLesson(Scroll),
     /// Deal a game that uses the technique on the library's screen: the
     /// map's highlight or the open lesson (after asking, if a game would
@@ -128,16 +129,16 @@ pub enum Action {
     Practise,
 }
 
-/// How far to scroll a lesson's steps.
+/// How far to scroll a lesson's steps, or the step the tutor shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scroll {
     /// Back (-) or on (+) by some rows: the mouse wheel.
     Rows(i8),
-    /// Back or on by the window's height: PgUp, PgDn.
+    /// Back or on by a page: PgUp, PgDn.
     Pages(i8),
-    /// To the first step: Home.
+    /// To the top: Home.
     Top,
-    /// To the last step: End.
+    /// To the bottom: End.
     End,
 }
 
@@ -233,7 +234,8 @@ pub struct App {
     /// explains, or the library lesson's. One slot, kept in step by
     /// [`App::sync_example`], so drawing never parses it again.
     pub example: Option<Example>,
-    /// How many rows the lesson's steps are scrolled beside the example.
+    /// How many rows the lesson's steps are scrolled beside the example,
+    /// or the text of the step the tutor shows.
     pub lesson_scroll: usize,
     store: Store,
     last_saved: Instant,
@@ -434,13 +436,16 @@ impl App {
             };
         };
         let explaining = self.explaining();
+        // A lesson scrolls, and so does a step on show me; there the
+        // arrows still move about your board.
+        let scrolling = explaining || self.showing_step();
         let action = match code {
             Left | Char('h') if explaining => Action::ExampleStep(-1),
             Right | Char('l') if explaining => Action::ExampleStep(1),
-            PageUp if explaining => Action::ScrollLesson(Scroll::Pages(-1)),
-            PageDown if explaining => Action::ScrollLesson(Scroll::Pages(1)),
-            Home if explaining => Action::ScrollLesson(Scroll::Top),
-            End if explaining => Action::ScrollLesson(Scroll::End),
+            PageUp if scrolling => Action::ScrollLesson(Scroll::Pages(-1)),
+            PageDown if scrolling => Action::ScrollLesson(Scroll::Pages(1)),
+            Home if scrolling => Action::ScrollLesson(Scroll::Top),
+            End if scrolling => Action::ScrollLesson(Scroll::End),
             Up | Char('k') => Action::Board(Move(-1, 0)),
             Down | Char('j') => Action::Board(Move(1, 0)),
             Left | Char('h') => Action::Board(Move(0, -1)),
@@ -478,6 +483,13 @@ impl App {
         self.tutor
             .as_ref()
             .is_some_and(|t| matches!(t.stage, TutorStage::Explain { .. }))
+    }
+
+    /// Whether the tutor is showing its step on your board.
+    fn showing_step(&self) -> bool {
+        self.tutor
+            .as_ref()
+            .is_some_and(|t| t.stage == TutorStage::ShowMe)
     }
 
     /// Apply an action. Returns true when the app should quit.
@@ -553,23 +565,28 @@ impl App {
         Some(ui::tutor::steps_view(ex, keys))
     }
 
-    /// PgUp, PgDn, Home, End and the wheel: scroll the lesson's steps, no
-    /// further than they go.
+    /// PgUp, PgDn, Home, End and the wheel: scroll the lesson's steps, or
+    /// the step the tutor shows, no further than they go. A lesson's pages
+    /// stop at its steps; a step's are a window each.
     fn scroll_lesson(&mut self, scroll: Scroll) {
         if !self.overlays.is_empty() {
             return;
         }
-        let Some(view) = self.steps_view() else {
-            return;
-        };
         let at = self.lesson_scroll;
-        let to = match scroll {
-            Scroll::Rows(n) => at.saturating_add_signed(isize::from(n)),
-            Scroll::Pages(n) => view.page(at, n),
+        let to = |end: usize, page: &dyn Fn(i8) -> usize| match scroll {
+            Scroll::Rows(n) => at.saturating_add_signed(isize::from(n)).min(end),
+            Scroll::Pages(n) => page(n),
             Scroll::Top => 0,
-            Scroll::End => usize::MAX,
+            Scroll::End => end,
         };
-        self.lesson_scroll = to.min(view.scroll_max());
+        if let Some(view) = self.steps_view() {
+            self.lesson_scroll = to(view.scroll_max(), &|n| view.page(at, n));
+        } else if let Some(view) = self.tutor.as_ref().and_then(ui::tutor::show_me_view) {
+            self.lesson_scroll = to(view.scroll_max(), &|n| {
+                at.saturating_add_signed(isize::from(n) * view.window as isize)
+                    .min(view.scroll_max())
+            });
+        }
     }
 
     /// After an action: a lesson new on screen starts at the top, and a
@@ -901,7 +918,10 @@ impl App {
                 (Advice::Step(_), TutorStage::Nudge) if rules::has_example(&t.advice) => {
                     t.stage = TutorStage::Explain { stage: 0 };
                 }
-                (Advice::Step(_), _) => t.stage = TutorStage::ShowMe,
+                (Advice::Step(_), _) => {
+                    t.stage = TutorStage::ShowMe;
+                    self.lesson_scroll = 0;
+                }
                 _ => {}
             }
             return;
@@ -923,6 +943,7 @@ impl App {
                 TutorStage::Nudge
             },
         });
+        self.lesson_scroll = 0;
         if !try_first {
             g.use_tutor();
             self.save();
@@ -1100,6 +1121,7 @@ mod tests {
     use crate::logic::{Effect, Grid, Step};
     use crate::store::Store;
     use crate::sudoku::{Board, CELLS, idx, parse_board, solve_one, test_board};
+    use crate::ui::tutor::tests::long_step_app;
     use crate::ui::{self, hit_at};
     use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 
@@ -2740,5 +2762,96 @@ mod tests {
         app.apply(Action::OpenHelp);
         app.apply(wheel(false).unwrap());
         assert_eq!(app.lesson_scroll, 0);
+    }
+
+    #[test]
+    fn page_keys_scroll_show_me_no_further_than_it_goes() {
+        let mut app = long_step_app(NoteMode::Full);
+        let view = ui::tutor::show_me_view(tutor_of(&app)).unwrap();
+        let end = view.scroll_max();
+        assert!(end > 0, "a step too long for the pane");
+        key(&mut app, KeyCode::PageDown);
+        assert!(app.lesson_scroll > 0);
+        assert_eq!(app.lesson_scroll, view.window.min(end), "a window on");
+        key(&mut app, KeyCode::End);
+        assert_eq!(app.lesson_scroll, end);
+        key(&mut app, KeyCode::PageDown);
+        assert_eq!(app.lesson_scroll, end, "nothing past the end");
+        key(&mut app, KeyCode::PageUp);
+        assert_eq!(
+            app.lesson_scroll,
+            end.saturating_sub(view.window),
+            "a window back"
+        );
+        key(&mut app, KeyCode::Home);
+        assert_eq!(app.lesson_scroll, 0);
+        // The arrows still move about your board.
+        let selected = |app: &App| app.game.as_ref().unwrap().selected;
+        let before = selected(&app);
+        key(&mut app, KeyCode::Down);
+        assert_ne!(selected(&app), before);
+        assert_eq!(app.lesson_scroll, 0);
+        // A notch of the wheel over the side panel: here, on its edge that
+        // says there is more below.
+        let (screen, _) = render(&app);
+        let y = screen.lines().position(|l| l.contains("↓ more"));
+        let y = y.expect("more below");
+        let x = screen
+            .lines()
+            .nth(y)
+            .unwrap()
+            .chars()
+            .position(|c| c == '↓');
+        let (x, y) = (x.unwrap() as u16, y as u16);
+        let area = Rect::new(0, 0, 110, 44);
+        app.apply(ui::wheel_at(area, x, y, false).unwrap());
+        assert_eq!(app.lesson_scroll, 3);
+        app.apply(ui::wheel_at(area, x, y, true).unwrap());
+        assert_eq!(app.lesson_scroll, 0);
+
+        // A step that shows whole has nothing to scroll.
+        let mut app = app_with_game(Difficulty::Easy);
+        show_me(&mut app);
+        let view = ui::tutor::show_me_view(tutor_of(&app)).unwrap();
+        assert_eq!(view.scroll_max(), 0);
+        key(&mut app, KeyCode::PageDown);
+        assert_eq!(app.lesson_scroll, 0);
+    }
+
+    #[test]
+    fn show_me_starts_at_the_top_for_each_new_step() {
+        // From a lesson scrolled beside its example.
+        let mut app = explaining_lesson(longest_lesson());
+        key(&mut app, KeyCode::PageDown);
+        assert!(app.lesson_scroll > 0);
+        key(&mut app, KeyCode::Char('t'));
+        assert_eq!(stage(&app), Some(TutorStage::ShowMe));
+        assert_eq!(app.lesson_scroll, 0, "show me");
+        // From a step scrolled on show me and done for you, to the next.
+        let mut app = long_step_app(NoteMode::Full);
+        key(&mut app, KeyCode::End);
+        assert!(app.lesson_scroll > 0);
+        let done = tutor_of(&app).advice.clone();
+        key(&mut app, KeyCode::Char('a'));
+        assert_eq!(app.tutor, None, "applied");
+        show_me(&mut app);
+        assert_ne!(tutor_of(&app).advice, done, "another step");
+        assert_eq!(app.lesson_scroll, 0, "the next step");
+    }
+
+    #[test]
+    fn a_popup_over_show_me_keeps_its_place() {
+        let mut app = long_step_app(NoteMode::Full);
+        key(&mut app, KeyCode::PageDown);
+        let at = app.lesson_scroll;
+        assert!(at > 0);
+        key(&mut app, KeyCode::Char('?'));
+        assert_eq!(app.top(), Some(Overlay::Help));
+        key(&mut app, KeyCode::PageDown);
+        app.apply(Action::ScrollLesson(Scroll::Pages(1)));
+        assert_eq!(app.lesson_scroll, at, "Help keeps the place");
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.top(), None);
+        assert_eq!(app.lesson_scroll, at);
     }
 }

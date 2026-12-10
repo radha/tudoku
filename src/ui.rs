@@ -123,13 +123,13 @@ pub fn hit_at(hits: &[Hit], x: u16, y: u16) -> Option<Action> {
         .and_then(|h| h.action)
 }
 
-/// Rows a notch of the mouse wheel scrolls a lesson's steps.
+/// Rows a notch of the mouse wheel scrolls a lesson's steps, or a step.
 const WHEEL_ROWS: i8 = 3;
 
 /// What the mouse wheel does at `(x, y)` on a screen `area`, up or down:
-/// over the side panel, where a lesson sits beside its example, it
-/// scrolls the steps. With no lesson there, or a popup over it, the app
-/// lets it go.
+/// over the side panel, where a lesson sits beside its example or the
+/// tutor shows a step, it scrolls them. With neither there, or a popup
+/// over it, the app lets it go.
 pub fn wheel_at(area: Rect, x: u16, y: u16, up: bool) -> Option<Action> {
     let drawn = area.width >= MIN_W && area.height >= MIN_H;
     let over = lesson_pane(area).contains(Position { x, y });
@@ -678,8 +678,9 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         ("", "a does it for me  •  Esc closes the tutor"),
         ("Learn", "6 on the title menu: the techniques library"),
         ("", "d on a technique: a game to practise it"),
-        ("Scroll", "a lesson's steps: PgUp PgDn or the wheel"),
-        ("", "Home to the first step, End to the last"),
+        ("Scroll", "a lesson, or the step the tutor shows:"),
+        ("", "PgUp PgDn or the wheel"),
+        ("", "Home to the top, End to the bottom"),
         ("New", "N (capital) — fresh puzzle, same level"),
         ("", "R (capital) — clear the board, start over"),
         ("Level", "d — change difficulty"),
@@ -1206,7 +1207,7 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
             if game.paused {
                 tutor::draw_pane_frame(frame, pane);
             } else {
-                tutor::draw_pane(frame, pane, t, hits);
+                tutor::draw_pane(frame, pane, t, app.lesson_scroll, hits);
             }
         }
         // Otherwise it takes the buttons' place, and the number pad moves
@@ -1218,7 +1219,7 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
             if game.paused {
                 tutor::draw_pane_frame(frame, pane);
             } else {
-                tutor::draw_pane(frame, pane, t, hits);
+                tutor::draw_pane(frame, pane, t, app.lesson_scroll, hits);
             }
         }
         None => {
@@ -1739,8 +1740,9 @@ mod tests {
             "│         t once more shows it on your board",
             "│         a does it for me  •  Esc closes the tutor",
             "│  Learn  6 on the title menu: the techniques library",
-            "│  Scroll a lesson's steps: PgUp PgDn or the wheel",
-            "│         Home to the first step, End to the last",
+            "│  Scroll a lesson, or the step the tutor shows:",
+            "│         PgUp PgDn or the wheel",
+            "│         Home to the top, End to the bottom",
             "│         d on a technique: a game to practise it",
         ] {
             assert!(screen.contains(want), "{want}\n{screen}");

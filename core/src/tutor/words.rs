@@ -38,7 +38,10 @@ pub fn effect_text(step: &Step) -> EffectText {
             cell: rc(*cell),
             digit: *digit,
         },
-        Effect::Eliminate(removals) => {
+        Effect::Eliminate(found) => {
+            // In board order, not the order the strategy found them.
+            let mut removals = found.clone();
+            removals.sort_by_key(|&(cell, _)| cell);
             // The same one digit out of every cell reads as a list of
             // cells, whatever digits the pattern itself is built on.
             let first = removals.first().map_or(0, |&(_, mask)| mask);
@@ -159,6 +162,30 @@ mod tests {
                 digit: 1,
                 cells: vec!["r5c3".into(), "r6c4".into()]
             }
+        );
+    }
+
+    #[test]
+    fn removals_read_in_board_order() {
+        // In the order Simple Colouring found them.
+        let found = [idx(1, 7), idx(2, 0), idx(8, 2), idx(7, 6)];
+        let s = step(Effect::Eliminate(
+            found.iter().map(|&cell| (cell, 1 << 2)).collect(),
+        ));
+        assert_eq!(
+            effect_text(&s),
+            EffectText::NotDigit {
+                digit: 2,
+                cells: vec!["r2c8".into(), "r3c1".into(), "r8c7".into(), "r9c3".into()]
+            }
+        );
+        let s = step(Effect::Eliminate(vec![
+            (idx(1, 7), 1 << 2),
+            (idx(0, 3), 1 << 5),
+        ]));
+        assert_eq!(
+            effect_text(&s),
+            EffectText::PerCell(vec!["r1c4: not 5".into(), "r2c8: not 2".into()])
         );
     }
 
