@@ -25,7 +25,7 @@ use crate::sudoku::{Board, CELLS, HOUSES};
 use crate::tutor::examples::{Example, example};
 use crate::tutor::lessons::{Lesson, lesson};
 use crate::tutor::words::{self, EffectText, LegendKind};
-use crate::tutor::{Advice, NoteMode, rules};
+use crate::tutor::{Advice, NoteMode};
 
 /// Columns of text: the panel's width, less the border and a column of
 /// padding on each side.
@@ -210,17 +210,12 @@ impl ShowMeView {
 }
 
 /// `None` unless the tutor is showing a step (`Advice::Step` at
-/// `TutorStage::ShowMe`, or at `Explain` without an example).
+/// `TutorStage::ShowMe`).
 pub(crate) fn show_me_view(tutor: &Tutor) -> Option<ShowMeView> {
     let Advice::Step(step) = &tutor.advice else {
         return None;
     };
-    let shown = match tutor.stage {
-        TutorStage::ShowMe => true,
-        TutorStage::Explain { .. } => !rules::has_example(&tutor.advice),
-        _ => false,
-    };
-    shown.then(|| step_view(tutor, step))
+    (tutor.stage == TutorStage::ShowMe).then(|| step_view(tutor, step))
 }
 
 /// The keys under a step the tutor shows, but for the scroll keys.
@@ -268,10 +263,8 @@ pub(super) fn draw_pane(
     scroll: usize,
     hits: &mut Vec<Hit>,
 ) {
-    // `draw_lesson` explains a strategy that has a worked example;
-    // without one, the explaining is the step itself.
     let shown = match (&tutor.advice, tutor.stage) {
-        (Advice::Step(step), TutorStage::Explain { .. } | TutorStage::ShowMe) => Some(step),
+        (Advice::Step(step), TutorStage::ShowMe) => Some(step),
         _ => None,
     };
     let title = shown.map_or_else(|| "Tutor".to_string(), |step| heading(step.technique));
@@ -348,7 +341,7 @@ pub(super) fn draw_pane(
             ]
         }
         (Advice::Step(_), TutorStage::Explain { .. } | TutorStage::ShowMe) => {
-            unreachable!("a step the tutor shows is drawn above")
+            unreachable!("Show me is drawn above, Explain beside its example")
         }
         (Advice::WrongDigit(cell), _) => {
             para(&mut lines, &words::wrong_digit(*cell), ink);
@@ -957,17 +950,8 @@ pub(super) fn draw_focus_board(
         }
     }
 
-    let put = |buf: &mut ratatui::buffer::Buffer, chips: &[Chip]| {
-        for chip in chips {
-            buf[(chip.x, chip.y)]
-                .set_char(chip.ch)
-                .set_style(chip.style);
-        }
-    };
-    put(buf, &chips);
-
-    // Links run slot to slot, over whatever lies between, then the
-    // candidates are drawn again on top of the lines.
+    // Links run slot to slot, over whatever lies between; the candidates
+    // go on after them, on top of the lines.
     for link in links {
         let at = |(cell, d): (usize, u8)| {
             let (x, y) = cell_screen(ox, oy, cell / 9, cell % 9);
@@ -1000,7 +984,11 @@ pub(super) fn draw_focus_board(
         }
     }
     draw_ring(buf, ox, oy, &pattern.ring);
-    put(buf, &chips);
+    for chip in &chips {
+        buf[(chip.x, chip.y)]
+            .set_char(chip.ch)
+            .set_style(chip.style);
+    }
     // Placed digits go on last and whole, so a line through one looks
     // interrupted by it rather than splitting its two columns.
     for &(x, y, digit, style) in &digits {

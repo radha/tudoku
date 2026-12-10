@@ -1205,15 +1205,11 @@ fn draw_game(frame: &mut Frame, area: Rect, app: &App, game: &Game, hits: &mut V
 
     let panel_x = ox + BOARD_W + PANEL_GAP;
     match &app.tutor {
-        // Explaining, the tutor takes the whole side panel. It keeps it
-        // while paused, so nothing jumps about.
+        // Explaining, the tutor takes the whole side panel (drawn above,
+        // beside its example). It keeps it while paused, as a bare frame,
+        // so nothing jumps about.
         Some(t) if matches!(t.stage, TutorStage::Explain { .. }) => {
-            let pane = Rect::new(panel_x, oy, PANEL_W, BOARD_H);
-            if game.paused {
-                tutor::draw_pane_frame(frame, pane);
-            } else {
-                tutor::draw_pane(frame, pane, t, app.lesson_scroll, hits);
-            }
+            tutor::draw_pane_frame(frame, Rect::new(panel_x, oy, PANEL_W, BOARD_H));
         }
         // Otherwise it takes the buttons' place, and the number pad moves
         // up to the board's top to give it the rest of the board's height.
