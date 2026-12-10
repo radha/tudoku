@@ -378,7 +378,7 @@ impl Grid {
         &self.cands
     }
 
-    pub fn is_solved(&self) -> bool {
+    pub(crate) fn is_solved(&self) -> bool {
         !self.values.contains(&0)
     }
 

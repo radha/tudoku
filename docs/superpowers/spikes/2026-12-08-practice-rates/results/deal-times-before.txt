@@ -1,6 +1,0 @@
-23:29  up 4 days,  3:24, 2 users, load averages: 6.49 3.11 2.66
-Easy     median      0.1 ms   p95      0.2 ms
-Medium   median      0.7 ms   p95      3.0 ms
-Hard     median      1.1 ms   p95      4.1 ms
-Master   median      2.9 ms   p95     12.7 ms
-Zen      median      3.0 ms   p95     10.4 ms

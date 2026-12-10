@@ -218,4 +218,5 @@ them, in `docs/superpowers/spikes/2026-12-09-review-prototypes/` (removed in e2c
   subtraction cannot underflow.
 - The two spike crates under `docs/superpowers/spikes/`: the record of how
   rates and timings were measured; keeping or dropping them is the
-  owner's call.
+  owner's call. Dropped at the owner's call on 2026-12-10, after the lean
+  pass; they are in git history before that commit.

@@ -1,5 +1,0 @@
-with HR + GXC + Medusa(t+w): 3484 of 200000 still stall  (violations 0, 12.8s)
-  ALS: house strong links (spike), no groups   unlocks  1999 / 3484  (57.4%)  violations 0  (2.8s)
-  ALS: inside-ALS strong only (doc), no groups unlocks  1748 / 3484  (50.2%)  violations 0  (2.5s)
-  ALS: inside-ALS strong only + groups         unlocks  2073 / 3484  (59.5%)  violations 0  (2.8s)
-  ALS: house strong links + groups             unlocks  2088 / 3484  (59.9%)  violations 0  (2.8s)
