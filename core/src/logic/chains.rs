@@ -543,10 +543,10 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// The first chain the search reaches that removes something, trying
-    /// every node as its first end, candidates first. A chain is only
-    /// taken if it is shorter than the best so far, so ties go to the
-    /// first found; for Grouped X-Chain it is not always the shortest.
+    /// The shortest chain the search finds that removes something; ties go
+    /// to the first found. The search keeps only the first path to each
+    /// state, so a path it refuses can hide a shorter chain (measured on
+    /// Grouped X-Chain).
     fn shortest(&self) -> Option<Found> {
         // A chain grows from its first end one link at a time. A state is
         // a node and whether the next link must be strong (0) or weak (1);
@@ -826,7 +826,7 @@ impl Grid {
         self.chain_step(Technique::XChain, X_CHAIN)
     }
 
-    /// The shortest chain on one digit that uses a group.
+    /// A short chain on one digit that uses a group.
     pub(super) fn grouped_x_chain(&self) -> Option<Step> {
         self.chain_step(Technique::GroupedXChain, GROUPED_X_CHAIN)
     }
@@ -923,9 +923,7 @@ impl Grid {
             }
             let mut cells = Vec::new();
             if !one_digit {
-                let in_sets = named
-                    .iter()
-                    .flat_map(|&s| super::cells_in(graph.sets[s].set));
+                let in_sets = named.iter().flat_map(|&s| cells_in(graph.sets[s].set));
                 for c in views
                     .iter()
                     .flat_map(|v| v.cells.iter().copied())

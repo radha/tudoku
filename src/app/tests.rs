@@ -11,7 +11,6 @@ fn app_with_game(level: Difficulty) -> App {
     let mut app = App::new(Store::none());
     let (p, s) = test_board();
     app.start_game(Game::new(level, p, s));
-    app.last_level = level;
     app
 }
 

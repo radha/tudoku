@@ -661,6 +661,8 @@ mod tests {
             ("Zen", Difficulty::Master),
             ("Expert", Difficulty::Hard),
             ("Medium", Difficulty::Easy),
+            ("Easy", Difficulty::Easy),
+            ("Hard", Difficulty::Medium),
         ] {
             let mut v = saved(&g);
             v["version"] = 1.into();

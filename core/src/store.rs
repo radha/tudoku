@@ -413,7 +413,7 @@ mod tests {
 
     #[test]
     fn legacy_stats_move_to_the_levels_their_puzzles_belong_to() {
-        // Written by the five-level build: Easy, Medium, Hard, Expert, Zen.
+        // Written by the build with the old level names: Easy, Medium, Hard, Expert, Zen.
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(STATS_FILE), r#"{"levels":{"Easy":{"solved":3,"best_ms":1000},"Hard":{"solved":1,"best_ms":594328},"Expert":{"solved":2,"best_ms":2000},"Zen":{"solved":32,"best_ms":330137}}}"#).unwrap();
         let stats = Store::at(dir.path()).load_stats().unwrap().unwrap();

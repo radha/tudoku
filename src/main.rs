@@ -200,7 +200,7 @@ fn wait_for_hangup() -> io::Result<()> {
 
 /// macOS builds poll() on kqueue and gives a pollfd with no events nothing
 /// to wait on, so the poll() above would sleep through the hang-up; and
-/// isatty() stays true after it, so the fallback can't see it either. Ask
+/// isatty() stays true after it, so asking isatty can't see it either. Ask
 /// kqueue directly: its read filter flags EV_EOF when the terminal hangs up.
 /// Edge-triggered (EV_CLEAR), it wakes once per burst of input, which the
 /// main thread is awake for anyway, rather than until that input is read.

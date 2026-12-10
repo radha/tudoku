@@ -347,7 +347,10 @@ impl App {
     }
 
     /// The technique a puzzle has been asked for to practise: the event
-    /// loop searches while this is `Some`, and Esc ends it.
+    /// loop searches while this is `Some`, and Esc ends it. `Searching` is
+    /// only ever the top overlay (its one key is Esc, and a click under any
+    /// overlay can only close it), so the top being `Searching(t)` is the same
+    /// as a search running.
     pub fn practising(&self) -> Option<Technique> {
         match self.top() {
             Some(Overlay::Searching(t)) => Some(t),
@@ -450,7 +453,6 @@ impl App {
         if lesson.is_some() {
             return lesson;
         }
-        // The board on screen is an example: yours waits for you.
         if let Some((rows, columns)) = direction(code) {
             return (!explaining).then_some(Action::Board(Move(rows.into(), columns.into())));
         }

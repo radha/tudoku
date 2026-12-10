@@ -1,6 +1,7 @@
 //! Rendering: board, number pad, buttons, tutor pane, popups. Pure view code —
-//! `render` draws the app and returns the clickable areas for the event
-//! loop to hit-test mouse clicks against.
+//! `render` draws the app and returns a `Drawn`: the clickable areas for
+//! the event loop to hit-test mouse clicks against, and the pane the wheel
+//! scrolls.
 
 use ratatui::{
     Frame,

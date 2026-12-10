@@ -73,7 +73,8 @@ pub(super) fn heading(t: Technique) -> String {
     let mut chars = t.name().chars();
     chars
         .next()
-        .map_or_default(|first| first.to_uppercase().chain(chars).collect())
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// `text`, wrapped to the pane, in `style`.
@@ -490,13 +491,17 @@ fn lay_out(example: &Example, keys: usize) -> StepsView {
             });
         }
         let start = rows.len();
-        let number = (n + 1).to_string().len() + 1;
         for (k, text) in wrap(&format!("{} {step}", n + 1), TEXT_W)
             .into_iter()
             .enumerate()
         {
             rows.push(StepRow {
-                number: if k == 0 { number } else { 0 },
+                // The "N " a step starts with, when the row has it whole.
+                number: if k == 0 {
+                    text.find(' ').map_or(0, |i| i + 1)
+                } else {
+                    0
+                },
                 text,
             });
         }

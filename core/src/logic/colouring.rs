@@ -233,7 +233,7 @@ impl Grid {
     }
 
     /// The candidates `c`'s `d` has a strong link to.
-    /// `spots` is where each digit fits, as `spots` gives it.
+    /// `spots` is where each digit fits, as `Grid::spots` gives it.
     fn strong_partners(&self, spots: &[Cells; 10], (c, d): Cand) -> Vec<Cand> {
         let mut out = Vec::new();
         for h in [row_of(c), N + col_of(c), 2 * N + box_of_cell(c)] {

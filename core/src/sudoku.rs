@@ -270,7 +270,7 @@ mod propagate {
     }
 
     /// Cells holding a single candidate, whose digit is therefore forced.
-    /// A cell reaches one candidate once, so it is queued at most once.
+    /// A cell reaches one candidate once, so it is queued at most once per queue.
     struct Queue {
         cells: [u8; CELLS],
         len: usize,
@@ -400,6 +400,8 @@ mod propagate {
     /// True when `v` in open cell `cell` leaves the grid solvable.
     pub fn fits(s: &State, cell: usize, v: u8) -> bool {
         let mut next = *s;
+        // The queue `assign` fills is dropped on purpose: `settle` re-queues
+        // every single-candidate cell.
         assign(&mut next, &mut Queue::new(), cell, v) && settle(&mut next) && solvable(&next)
     }
 }
