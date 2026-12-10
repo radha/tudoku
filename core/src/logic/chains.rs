@@ -790,26 +790,28 @@ impl Grid {
                     },
                 )
             });
-            let mut marks = self.marks(sides[0].iter().copied(), pair, Role::Key);
-            marks.extend(self.marks(sides[1].iter().copied(), pair, Role::Other));
-            // Follow one digit out of each cell: the one its colour would
-            // be if colour 0 were the lower digit.
-            let links = used
-                .iter()
-                .map(|&(from, to)| {
-                    let d = if colour[from] == Some(0) { lo } else { hi };
-                    Link {
-                        from: (from, d),
-                        to: (to, d),
-                        kind: LinkKind::Weak,
-                    }
-                })
-                .collect();
-            let pattern = self.pattern(|| Pattern {
-                cells,
-                marks,
-                links,
-                ..Pattern::default()
+            let pattern = self.pattern(|| {
+                let mut marks = self.marks(sides[0].iter().copied(), pair, Role::Key);
+                marks.extend(self.marks(sides[1].iter().copied(), pair, Role::Other));
+                // Follow one digit out of each cell: the one its colour
+                // would be if colour 0 were the lower digit.
+                let links = used
+                    .iter()
+                    .map(|&(from, to)| {
+                        let d = if colour[from] == Some(0) { lo } else { hi };
+                        Link {
+                            from: (from, d),
+                            to: (to, d),
+                            kind: LinkKind::Weak,
+                        }
+                    })
+                    .collect();
+                Pattern {
+                    cells,
+                    marks,
+                    links,
+                    ..Pattern::default()
+                }
             });
             let removals = targets.iter().map(|&t| (t, pair)).collect();
             if let Some(step) = self.eliminating(Technique::RemotePair, removals, pattern, why) {
@@ -872,52 +874,9 @@ impl Grid {
             });
         }
         let (first, last) = (&views[0], &views[views.len() - 1]);
-        let links = views
-            .windows(2)
-            .enumerate()
-            .map(|(i, w)| Link {
-                from: (w[0].at, w[0].digit),
-                to: (w[1].at, w[1].digit),
-                kind: if i % 2 == 0 {
-                    LinkKind::Strong
-                } else {
-                    LinkKind::Weak
-                },
-            })
-            .collect();
-        let mark = |v: &View, role| -> Vec<Mark> {
-            v.cells
-                .iter()
-                .map(|&cell| Mark {
-                    cell,
-                    digit: v.digit,
-                    role,
-                })
-                .collect()
-        };
-        let mut marks = mark(first, Role::Key);
-        marks.extend(mark(last, Role::Key));
-        for v in &views[1..views.len() - 1] {
-            marks.extend(mark(v, Role::Other));
-        }
         // The set each link inside an almost locked set passes through.
         let through = graph.inside(&nodes);
         let named = named_sets(&graph, &nodes, &through);
-        let mut cells = Vec::new();
-        if !one_digit {
-            let in_sets = named
-                .iter()
-                .flat_map(|&s| super::cells_in(graph.sets[s].set));
-            for c in views
-                .iter()
-                .flat_map(|v| v.cells.iter().copied())
-                .chain(in_sets)
-            {
-                if !cells.contains(&c) {
-                    cells.push(c);
-                }
-            }
-        }
         let why = self.why(|| {
             let sets: Vec<Option<String>> = through
                 .iter()
@@ -933,12 +892,57 @@ impl Grid {
                 conclusion(first, last, &removals)
             )
         });
-        let pattern = self.pattern(|| Pattern {
-            digit: one_digit.then_some(first.digit),
-            cells,
-            marks,
-            links,
-            ..Pattern::default()
+        let pattern = self.pattern(|| {
+            let links = views
+                .windows(2)
+                .enumerate()
+                .map(|(i, w)| Link {
+                    from: (w[0].at, w[0].digit),
+                    to: (w[1].at, w[1].digit),
+                    kind: if i % 2 == 0 {
+                        LinkKind::Strong
+                    } else {
+                        LinkKind::Weak
+                    },
+                })
+                .collect();
+            let mark = |v: &View, role| -> Vec<Mark> {
+                v.cells
+                    .iter()
+                    .map(|&cell| Mark {
+                        cell,
+                        digit: v.digit,
+                        role,
+                    })
+                    .collect()
+            };
+            let mut marks = mark(first, Role::Key);
+            marks.extend(mark(last, Role::Key));
+            for v in &views[1..views.len() - 1] {
+                marks.extend(mark(v, Role::Other));
+            }
+            let mut cells = Vec::new();
+            if !one_digit {
+                let in_sets = named
+                    .iter()
+                    .flat_map(|&s| super::cells_in(graph.sets[s].set));
+                for c in views
+                    .iter()
+                    .flat_map(|v| v.cells.iter().copied())
+                    .chain(in_sets)
+                {
+                    if !cells.contains(&c) {
+                        cells.push(c);
+                    }
+                }
+            }
+            Pattern {
+                digit: one_digit.then_some(first.digit),
+                cells,
+                marks,
+                links,
+                ..Pattern::default()
+            }
         });
         self.eliminating(technique, removals, pattern, why)
     }

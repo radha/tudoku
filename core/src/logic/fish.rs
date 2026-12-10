@@ -139,44 +139,49 @@ impl Grid {
                         let spots =
                             bits(set).flat_map(|l| bits(lines[l] & cover).map(move |c| at(l, c)));
                         let cover_houses = N - base;
-                        let mut marks = self.marks(spots, bit, Role::Key);
-                        marks.extend(self.marks(fins.iter().copied(), bit, Role::Other));
-                        let pattern = self.pattern(|| Pattern {
-                            digit: Some(digit),
-                            houses: bits(set)
-                                .map(|l| base + l)
-                                .chain(bits(cover).map(|c| cover_houses + c))
-                                .chain([2 * N + fin_box])
-                                .collect(),
-                            marks,
-                            ..Pattern::default()
+                        let pattern = self.pattern(|| {
+                            let mut marks = self.marks(spots, bit, Role::Key);
+                            marks.extend(self.marks(fins.iter().copied(), bit, Role::Other));
+                            Pattern {
+                                digit: Some(digit),
+                                houses: bits(set)
+                                    .map(|l| base + l)
+                                    .chain(bits(cover).map(|c| cover_houses + c))
+                                    .chain([2 * N + fin_box])
+                                    .collect(),
+                                marks,
+                                ..Pattern::default()
+                            }
                         });
-                        let (bases, covers_name) = if base == 0 {
-                            ("rows", "columns")
-                        } else {
-                            ("columns", "rows")
-                        };
-                        let numbers = |m: u16| listing(bits(m).map(|l| (l + 1).to_string()), "and");
-                        let sashimi = bits(set).any(|l| (lines[l] & cover).count_ones() < 2);
-                        let (plural, not, one, s_verb) = if fins.len() == 1 {
-                            ("", "isn't", "it is", "s")
-                        } else {
-                            ("s", "aren't", "one of them is", "")
-                        };
-                        let kind = if sashimi { " (a sashimi fish)" } else { "" };
-                        let boxn = fin_box + 1;
-                        let why = self.why(|| format!(
-                            "Look at {bases} {} and {covers_name} {}{kind}. The fin{plural} {} \
-                             stick{s_verb} out in box {boxn}. If the fin{plural} {not} {digit}, every \
-                             {digit} in those {bases} is in those {covers_name}, so those \
-                             {covers_name} have no room for {} outside those {bases}; if \
-                             {one}, box {boxn} has its {digit} there. Either way, the other {digit}s \
-                             of those {covers_name} in box {boxn} are out.",
-                            numbers(set),
-                            numbers(cover),
-                            cell_list(&fins),
-                            a_digit(digit),
-                        ));
+                        let why = self.why(|| {
+                            let (bases, covers_name) = if base == 0 {
+                                ("rows", "columns")
+                            } else {
+                                ("columns", "rows")
+                            };
+                            let numbers =
+                                |m: u16| listing(bits(m).map(|l| (l + 1).to_string()), "and");
+                            let sashimi = bits(set).any(|l| (lines[l] & cover).count_ones() < 2);
+                            let (plural, not, one, s_verb) = if fins.len() == 1 {
+                                ("", "isn't", "it is", "s")
+                            } else {
+                                ("s", "aren't", "one of them is", "")
+                            };
+                            let kind = if sashimi { " (a sashimi fish)" } else { "" };
+                            let boxn = fin_box + 1;
+                            format!(
+                                "Look at {bases} {} and {covers_name} {}{kind}. The fin{plural} {} \
+                                 stick{s_verb} out in box {boxn}. If the fin{plural} {not} {digit}, every \
+                                 {digit} in those {bases} is in those {covers_name}, so those \
+                                 {covers_name} have no room for {} outside those {bases}; if \
+                                 {one}, box {boxn} has its {digit} there. Either way, the other {digit}s \
+                                 of those {covers_name} in box {boxn} are out.",
+                                numbers(set),
+                                numbers(cover),
+                                cell_list(&fins),
+                                a_digit(digit),
+                            )
+                        });
                         if let Some(step) = self.eliminating(technique, removals, pattern, why) {
                             return Some(step);
                         }

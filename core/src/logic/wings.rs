@@ -167,24 +167,26 @@ impl Grid {
                                 cell_list(&live)
                             )
                         });
-                        let cells = vec![a, b, p, q];
-                        let mut marks = self.marks([a, b], 1 << y, Role::Key);
-                        marks.extend(self.marks(cells.iter().copied(), 1 << x, Role::Other));
-                        let link = |from, to, kind| Link {
-                            from: (from, x),
-                            to: (to, x),
-                            kind,
-                        };
-                        let pattern = self.pattern(|| Pattern {
-                            cells,
-                            houses: vec![house],
-                            marks,
-                            links: vec![
-                                link(a, p, LinkKind::Weak),
-                                link(p, q, LinkKind::Strong),
-                                link(q, b, LinkKind::Weak),
-                            ],
-                            ..Pattern::default()
+                        let pattern = self.pattern(|| {
+                            let cells = vec![a, b, p, q];
+                            let mut marks = self.marks([a, b], 1 << y, Role::Key);
+                            marks.extend(self.marks(cells.iter().copied(), 1 << x, Role::Other));
+                            let link = |from, to, kind| Link {
+                                from: (from, x),
+                                to: (to, x),
+                                kind,
+                            };
+                            Pattern {
+                                cells,
+                                houses: vec![house],
+                                marks,
+                                links: vec![
+                                    link(a, p, LinkKind::Weak),
+                                    link(p, q, LinkKind::Strong),
+                                    link(q, b, LinkKind::Weak),
+                                ],
+                                ..Pattern::default()
+                            }
                         });
                         let removals = live.iter().map(|&c| (c, 1 << y)).collect();
                         if let Some(step) =
@@ -283,12 +285,14 @@ impl Grid {
                     cell_list(&targets)
                 )
             });
-            let mut marks = self.marks(cells, zbit, Role::Key);
-            marks.extend(self.marks(cells, !zbit, Role::Other));
-            let pattern = self.pattern(|| Pattern {
-                cells: cells.to_vec(),
-                marks,
-                ..Pattern::default()
+            let pattern = self.pattern(|| {
+                let mut marks = self.marks(cells, zbit, Role::Key);
+                marks.extend(self.marks(cells, !zbit, Role::Other));
+                Pattern {
+                    cells: cells.to_vec(),
+                    marks,
+                    ..Pattern::default()
+                }
             });
             let removals = targets.into_iter().map(|t| (t, zbit)).collect();
             if let Some(step) = self.eliminating(Technique::WXYZWing, removals, pattern, why) {
@@ -311,24 +315,26 @@ impl Grid {
         why: String,
     ) -> Option<Step> {
         let zbit = 1 << z;
-        let cells = vec![pivot, pincers[0], pincers[1]];
-        let mut marks = self.marks(cells.iter().copied(), zbit, Role::Key);
-        marks.extend(self.marks(cells.iter().copied(), !zbit, Role::Other));
-        let links = pincers
-            .map(|p| {
-                let d = (self.cands[p] & !zbit).trailing_zeros() as u8;
-                Link {
-                    from: (pivot, d),
-                    to: (p, d),
-                    kind: LinkKind::Weak,
-                }
-            })
-            .to_vec();
-        let pattern = self.pattern(|| Pattern {
-            cells,
-            marks,
-            links,
-            ..Pattern::default()
+        let pattern = self.pattern(|| {
+            let cells = vec![pivot, pincers[0], pincers[1]];
+            let mut marks = self.marks(cells.iter().copied(), zbit, Role::Key);
+            marks.extend(self.marks(cells.iter().copied(), !zbit, Role::Other));
+            let links = pincers
+                .map(|p| {
+                    let d = (self.cands[p] & !zbit).trailing_zeros() as u8;
+                    Link {
+                        from: (pivot, d),
+                        to: (p, d),
+                        kind: LinkKind::Weak,
+                    }
+                })
+                .to_vec();
+            Pattern {
+                cells,
+                marks,
+                links,
+                ..Pattern::default()
+            }
         });
         let removals = targets.into_iter().map(|c| (c, zbit)).collect();
         self.eliminating(technique, removals, pattern, why)

@@ -136,23 +136,25 @@ impl Grid {
                                     cell_list(&targets)
                                 )
                             });
-                            let mut marks = self.marks([a1, b2], bit, Role::Key);
-                            marks.extend(self.marks([a2, b1], bit, Role::Other));
-                            let link = |from, to, kind| Link {
-                                from: (from, digit),
-                                to: (to, digit),
-                                kind,
-                            };
-                            let pattern = self.pattern(|| Pattern {
-                                digit: Some(digit),
-                                houses,
-                                marks,
-                                links: vec![
-                                    link(a1, a2, LinkKind::Strong),
-                                    link(b1, b2, LinkKind::Strong),
-                                    link(a2, b1, LinkKind::Weak),
-                                ],
-                                ..Pattern::default()
+                            let pattern = self.pattern(|| {
+                                let mut marks = self.marks([a1, b2], bit, Role::Key);
+                                marks.extend(self.marks([a2, b1], bit, Role::Other));
+                                let link = |from, to, kind| Link {
+                                    from: (from, digit),
+                                    to: (to, digit),
+                                    kind,
+                                };
+                                Pattern {
+                                    digit: Some(digit),
+                                    houses,
+                                    marks,
+                                    links: vec![
+                                        link(a1, a2, LinkKind::Strong),
+                                        link(b1, b2, LinkKind::Strong),
+                                        link(a2, b1, LinkKind::Weak),
+                                    ],
+                                    ..Pattern::default()
+                                }
                             });
                             let removals = targets.iter().map(|&c| (c, bit)).collect();
                             if let Some(step) = self.eliminating(technique, removals, pattern, why)
@@ -254,22 +256,24 @@ impl Grid {
                                             rc(target),
                                         )
                                     });
-                                    let mut marks = self.marks([near, far], bit, Role::Key);
-                                    marks.extend(self.marks(
-                                        bits(spots).map(|p| usize::from(HOUSES[BOXES + b][p])),
-                                        bit,
-                                        Role::Other,
-                                    ));
-                                    let pattern = self.pattern(|| Pattern {
-                                        digit: Some(digit),
-                                        houses: vec![BOXES + b, line],
-                                        marks,
-                                        links: vec![Link {
-                                            from: (near, digit),
-                                            to: (far, digit),
-                                            kind: LinkKind::Strong,
-                                        }],
-                                        ..Pattern::default()
+                                    let pattern = self.pattern(|| {
+                                        let mut marks = self.marks([near, far], bit, Role::Key);
+                                        marks.extend(self.marks(
+                                            bits(spots).map(|p| usize::from(HOUSES[BOXES + b][p])),
+                                            bit,
+                                            Role::Other,
+                                        ));
+                                        Pattern {
+                                            digit: Some(digit),
+                                            houses: vec![BOXES + b, line],
+                                            marks,
+                                            links: vec![Link {
+                                                from: (near, digit),
+                                                to: (far, digit),
+                                                kind: LinkKind::Strong,
+                                            }],
+                                            ..Pattern::default()
+                                        }
                                     });
                                     let removals = vec![(target, bit)];
                                     if let Some(step) = self.eliminating(

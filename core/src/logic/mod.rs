@@ -333,7 +333,8 @@ pub struct Grid {
     cands: [u16; CELLS],
     /// Whether steps carry their picture and explanation. Grading only
     /// wants the technique and the effect, so it turns this off and the
-    /// detectors skip building the rest.
+    /// detectors skip building most of the rest: their `pattern` and `why`
+    /// closures run only when it is on.
     explain: bool,
 }
 
