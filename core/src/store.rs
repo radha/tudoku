@@ -215,13 +215,13 @@ impl Store {
     }
 
     /// The saved game, if there is one and it checks out. A damaged save,
-    /// or one from a newer tudoku, is moved aside as `game.json.damaged`
+    /// one from a newer tudoku, or one that can't be read, is moved aside as `game.json.damaged`
     /// rather than trusted or overwritten.
     pub fn load_game(&self) -> Option<Game> {
-        let game = match self.read::<SavedGame>(GAME_FILE).ok()? {
-            Stored::Missing => return None,
-            Stored::Damaged => None,
-            Stored::Fine(saved) => Game::restore(saved).ok(),
+        let game = match self.read::<SavedGame>(GAME_FILE) {
+            Ok(Stored::Missing) => return None,
+            Ok(Stored::Damaged) | Err(_) => None,
+            Ok(Stored::Fine(saved)) => Game::restore(saved).ok(),
         };
         if game.is_none() {
             self.set_aside(GAME_FILE);
@@ -245,14 +245,18 @@ impl Store {
     /// Stats as they are on disk now: `Ok(None)` for a store that keeps
     /// nothing, empty ones before the first solve. A damaged file is moved
     /// aside to `stats.json.damaged` rather than silently overwritten by
-    /// the next solve. A file that can't be read at all is an error, so
-    /// nobody writes over records they never saw.
+    /// the next solve. A file that can't be read at all, or that a newer
+    /// tudoku wrote, is an error, so nobody writes over records they never
+    /// saw.
     pub fn load_stats(&self) -> io::Result<Option<Stats>> {
         if self.dir.is_none() {
             return Ok(None);
         }
         Ok(Some(match self.read::<StatsFile>(STATS_FILE)? {
             Stored::Missing => Stats::default(),
+            Stored::Fine(file) if file.version > STATS_VERSION => {
+                return Err(io::Error::other("stats.json was written by a newer tudoku"));
+            }
             Stored::Fine(file) => file.into_stats(),
             Stored::Damaged => {
                 self.set_aside(STATS_FILE);
@@ -308,6 +312,58 @@ mod tests {
     fn game() -> Game {
         let (p, s) = test_board();
         Game::new(Difficulty::Hard, p, s)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_save_is_set_aside_not_overwritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path());
+        store.save_game(&game()).unwrap();
+        let path = dir.path().join(GAME_FILE);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&path).is_ok() {
+            return; // running as root: nothing is unreadable
+        }
+        assert!(store.load_game().is_none());
+        assert!(!path.exists(), "the unread save is still in the way");
+        assert!(dir.path().join("game.json.damaged").exists());
+        store.save_game(&game()).unwrap();
+        assert!(dir.path().join("game.json.damaged").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_save_that_cannot_be_moved_is_still_no_game() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path());
+        store.save_game(&game()).unwrap();
+        let path = dir.path().join(GAME_FILE);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        // Root reads and writes through both, so there is nothing to check.
+        if fs::read(&path).is_ok() {
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let loaded = store.load_game();
+        let saved = store.save_game(&game());
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(loaded.is_none());
+        assert!(saved.is_err());
+        assert!(path.exists(), "nothing could move the save");
+    }
+
+    #[test]
+    fn stats_from_a_newer_tudoku_are_not_read_or_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(STATS_FILE);
+        let text = format!(r#"{{"version":{},"levels":{{}}}}"#, STATS_VERSION + 1);
+        fs::write(&path, &text).unwrap();
+        assert!(Store::at(dir.path()).load_stats().is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]
