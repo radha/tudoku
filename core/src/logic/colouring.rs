@@ -5,8 +5,8 @@
 //! colours, and one colour is all the digit while the other has none.
 
 use super::{
-    Grid, Link, LinkKind, Pattern, Role, Step, Technique, a_digit, are, bits, cell_list, listing,
-    rc, sees,
+    Cells, Grid, Link, LinkKind, Pattern, Role, SEEN, Step, Technique, a_digit, are, bits,
+    cell_list, cells_in, listing, rc, sees,
 };
 use crate::sudoku::{CELLS, HOUSES, N, box_of_cell, col_of, row_of};
 
@@ -176,17 +176,14 @@ impl Grid {
     /// is the digit, so the cell sees it either way.
     fn trap(&self, digit: u8, chain: &Chain) -> Option<Step> {
         let bit = 1u16 << digit;
-        let in_chain = |c: usize| chain.colours.iter().any(|side| side.contains(&c));
-        let targets: Vec<usize> = (0..CELLS)
-            .filter(|&c| {
-                self.cands[c] & bit != 0
-                    && !in_chain(c)
-                    && chain
-                        .colours
-                        .iter()
-                        .all(|side| side.iter().any(|&s| sees(c, s)))
-            })
-            .collect();
+        let set = |side: &[usize]| side.iter().fold(0, |m: Cells, &c| m | 1 << c);
+        let seen_by = |side: &[usize]| side.iter().fold(0, |m, &c| m | SEEN[c]);
+        let [a, b] = &chain.colours;
+        let spots = (0..CELLS)
+            .filter(|&c| self.cands[c] & bit != 0)
+            .fold(0, |m: Cells, c| m | 1 << c);
+        let targets: Vec<usize> =
+            cells_in(spots & !set(a) & !set(b) & seen_by(a) & seen_by(b)).collect();
         if targets.is_empty() {
             return None;
         }
