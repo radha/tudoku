@@ -468,6 +468,7 @@ pub fn lesson(t: Technique) -> Lesson {
                 "To find them, look at the rows, columns and boxes of the wide cells. In each, setting the extra digits aside must leave each digit not yet placed there fitting exactly two cells. So a digit that fits three cells there is an extra digit in one of the cells where it fits, a digit that fits four cells is an extra digit in two of them, and so on, and a digit that fits two cells is an extra digit in none of them. Only wide cells have extra digits.",
                 "In a row, column or box that holds two or more wide cells, the counts can leave a choice: a digit that fits three cells there, two of them wide cells, could be an extra digit of either of those two.",
                 "So also look at a row, column or box that holds just one wide cell. There, that cell is the only one with extra digits, so its extra digits are exactly the digits that fit three cells there.",
+                "A wide cell may share its row, its column and its box with other wide cells, so none of those three holds it alone. Find one of the three where the extra digits of every other wide cell there are already known, and set those extra digits aside. There this cell is the only one with extra digits left, so its extra digits are exactly the digits that still fit three cells there.",
             ],
             logic: &[
                 "Suppose no extra digit went in its cell. Then every empty cell would be one of the two digits left in it, so the puzzle's solution would also be a solution of the BUG that is left.",
@@ -478,7 +479,8 @@ pub fn lesson(t: Technique) -> Lesson {
                 "Which extra digit goes in its cell isn't known, so look for a cell, and a digit in it, that every extra digit rules out. Whichever extra digit goes in its cell, the cell you found can't be the digit you found: remove the digit from that cell.",
                 "When there are just two extra digits, different ones, in two wide cells that see each other, call the first cell's extra digit X and the second cell's extra digit Y. At least one of them goes in its cell.",
                 "If X goes in the first cell, the first cell isn't Y. If Y goes in the second cell, the first cell isn't Y either, because the first cell sees the second cell.",
-                "Either way the first cell isn't Y: remove Y from the first cell, and for the same reason remove X from the second cell. Each cell keeps its own extra digit and loses the other cell's.",
+                "Either way the first cell isn't Y: remove Y from the first cell if it fits there.",
+                "For the same reason the second cell isn't X: remove X from the second cell if it fits there. Often only one of the two cells fits the other cell's extra digit, so only that cell loses a digit.",
                 "When the extra digits all come from one wide cell, which then fits four digits or more, that cell must be one of them: remove its other digits.",
                 "When the extra digits are all the same digit, call it X, one of their cells is X: remove X from every cell that sees all of their cells.",
             ],
