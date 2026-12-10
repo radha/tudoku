@@ -670,7 +670,7 @@ impl App {
     /// `R`: ask before clearing the board, if there's anything on it.
     fn ask_restart(&mut self) {
         let Some(g) = &mut self.game else { return };
-        if g.completed || g.paused || !self.overlays.is_empty() {
+        if !g.running() || !self.overlays.is_empty() {
             return;
         }
         if g.has_progress() {
@@ -772,10 +772,7 @@ impl App {
     /// Every edit saves at once; this also keeps the clock and selection
     /// fresh on disk while the player is just thinking.
     pub fn autosave(&mut self) {
-        let running = self
-            .game
-            .as_ref()
-            .is_some_and(|g| !g.paused && !g.completed);
+        let running = self.game.as_ref().is_some_and(Game::running);
         if running && self.last_saved.elapsed() >= AUTOSAVE_EVERY {
             self.save();
         }
@@ -820,7 +817,7 @@ impl App {
     /// Hide the board and stop the clock, on top of whatever is open.
     pub fn pause(&mut self) {
         let Some(g) = &mut self.game else { return };
-        if g.completed || g.paused {
+        if !g.running() {
             return;
         }
         g.set_paused(true);
@@ -880,7 +877,7 @@ impl App {
             return;
         }
         let Some(g) = &mut self.game else { return };
-        if g.completed || g.paused {
+        if !g.running() {
             return;
         }
         if let Some(t) = &mut self.tutor {
@@ -985,7 +982,7 @@ impl App {
         let (Some(g), Some(t)) = (&mut self.game, &self.tutor) else {
             return;
         };
-        if g.completed || g.paused {
+        if !g.running() {
             return;
         }
         if !t.can_apply() {
@@ -1529,7 +1526,7 @@ mod tests {
             .game
             .as_ref()
             .unwrap()
-            .message(Duration::from_secs(4))
+            .message(ui::MESSAGE_TTL)
             .map(str::to_string);
         restore();
         assert!(msg.is_some_and(|m| m.starts_with("Couldn't save")));
@@ -1557,7 +1554,7 @@ mod tests {
             .game
             .as_ref()
             .unwrap()
-            .message(Duration::from_secs(4))
+            .message(ui::MESSAGE_TTL)
             .map(str::to_string);
         restore();
         assert!(msg.is_some_and(|m| m.starts_with("Couldn't save")));

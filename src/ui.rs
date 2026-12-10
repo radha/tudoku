@@ -101,6 +101,14 @@ const BLOCK_W: u16 = BOARD_W + PANEL_GAP + PANEL_W; // 101
 pub const MIN_W: u16 = BLOCK_W + 2; // 103: room for the row labels
 pub const MIN_H: u16 = 2 + BOARD_H; // 39: header (2 lines) + board
 
+/// How long a header message stays up.
+pub const MESSAGE_TTL: Duration = Duration::from_secs(4);
+
+/// Whether the screen is big enough to draw the board.
+pub fn fits(area: Rect) -> bool {
+    area.width >= MIN_W && area.height >= MIN_H
+}
+
 // ------------------------------------------------------------ clicks
 
 /// A clickable area. `action: None` swallows the click — popups use that
@@ -131,7 +139,7 @@ const WHEEL_ROWS: i8 = 3;
 /// tutor shows a step, it scrolls them. With neither there, or a popup
 /// over it, the app lets it go.
 pub fn wheel_at(area: Rect, x: u16, y: u16, up: bool) -> Option<Action> {
-    let drawn = area.width >= MIN_W && area.height >= MIN_H;
+    let drawn = fits(area);
     let over = lesson_pane(area).contains(Position { x, y });
     let rows = if up { -WHEEL_ROWS } else { WHEEL_ROWS };
     (drawn && over).then_some(Action::ScrollLesson(Scroll::Rows(rows)))
@@ -486,7 +494,7 @@ fn header_lines(game: &Game, best: Option<Duration>, width: u16) -> (Line<'stati
         stats_line(game, done, total, filled, bar_w - filled)
     };
     // Transient messages go last, clipped visibly rather than mid-word.
-    if let Some(msg) = game.message(Duration::from_secs(4)) {
+    if let Some(msg) = game.message(MESSAGE_TTL) {
         let room = usize::from(width).saturating_sub(bottom.width() + 3);
         bottom.push_span(Span::styled(
             format!("   {}", fit(msg, room)),
@@ -1346,7 +1354,7 @@ pub fn render(frame: &mut Frame, app: &App) -> Vec<Hit> {
         area,
     );
 
-    if area.width < MIN_W || area.height < MIN_H {
+    if !fits(area) {
         draw_too_small(frame, area);
         return hits;
     }

@@ -155,12 +155,11 @@ fn exit_if_terminal_vanishes() {
     // If no thread can be started the game goes without a watcher.
     let _ = thread::Builder::new().name("hangup".into()).spawn(|| {
         #[cfg(unix)]
-        {
-            if wait_for_hangup().is_ok() {
-                std::process::exit(0);
-            }
-            // Waiting itself failed: fall back to sleeping.
+        if wait_for_hangup().is_ok() {
+            std::process::exit(0);
         }
+        // Without a way to wait, look now and then.
+        #[cfg(not(unix))]
         loop {
             thread::sleep(Duration::from_secs(5));
             if !io::stdin().is_terminal() {
@@ -264,15 +263,6 @@ fn run() -> io::Result<()> {
     }
 }
 
-/// `Ok(None)` for a call a signal interrupted: just go round again.
-fn retry_interrupted<T>(r: io::Result<T>) -> io::Result<Option<T>> {
-    match r {
-        Ok(v) => Ok(Some(v)),
-        Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
 fn event_loop(
     term: &mut Terminal<CrosstermBackend<BufWriter<StdoutLock<'static>>>>,
     app: &mut App,
@@ -301,14 +291,10 @@ fn event_loop(
                 .spawn(move || deal::deal(level, &mut rand::rng()));
             let dealt = match worker.map(thread::JoinHandle::join) {
                 Ok(Ok(d)) => d,
-                // A worker panicked: deal here instead, and repaint over
-                // the panic message it printed.
-                Ok(Err(_)) => {
-                    term.clear()?;
-                    deal::deal(level, &mut rand::rng())
-                }
-                // No thread could be started: deal here, nothing to repaint.
-                Err(_) => deal::deal(level, &mut rand::rng()),
+                // A worker panicked (its message is repainted by the
+                // SCREEN_SPOILED check below), or no thread could be
+                // started: deal here.
+                Ok(Err(_)) | Err(_) => deal::deal(level, &mut rand::rng()),
             };
             app.start_game(Game::new(level, dealt.puzzle, dealt.solution));
             dirty = true;
@@ -344,7 +330,7 @@ fn event_loop(
             term.draw(|f| {
                 // One size query per frame: the one `draw` already made.
                 let area = f.area();
-                app.set_fits(area.width >= ui::MIN_W && area.height >= ui::MIN_H);
+                app.set_fits(ui::fits(area));
                 hits = ui::render(f, app);
                 drawn = area;
             })?;
@@ -352,12 +338,10 @@ fn event_loop(
             dirty = false;
         }
 
-        if retry_interrupted(event::poll(next_wake(app)))? != Some(true) {
+        if !event::poll(next_wake(app))? {
             continue;
         }
-        let Some(event) = retry_interrupted(event::read())? else {
-            continue;
-        };
+        let event = event::read()?;
         let action = match event {
             Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
                 app.key_action(key.code, key.modifiers)
@@ -399,9 +383,6 @@ fn event_loop(
     }
     Ok(())
 }
-
-/// How long a header message stays up; mirrors the TTL in `ui::header_lines`.
-const MESSAGE_TTL: Duration = Duration::from_secs(4);
 
 /// The longest the loop sleeps: the stop flag (set by a signal) is only
 /// looked at when `poll` returns, and the autosave wants a look-in.
@@ -449,8 +430,8 @@ impl Shown {
             return Shown::default();
         }
         Shown {
-            secs: running(g).then(|| g.elapsed().as_secs()),
-            message: g.message(MESSAGE_TTL).is_some(),
+            secs: g.running().then(|| g.elapsed().as_secs()),
+            message: g.message(ui::MESSAGE_TTL).is_some(),
         }
     }
 }
@@ -463,10 +444,6 @@ fn header_hidden(app: &App, g: &Game) -> bool {
     app.lesson_shown().is_some() && !g.paused
 }
 
-fn running(g: &Game) -> bool {
-    !g.paused && !g.completed
-}
-
 /// Poll timeout: until the next thing on screen is due to change, at most
 /// [`MAX_WAIT`].
 fn next_wake(app: &App) -> Duration {
@@ -477,14 +454,15 @@ fn next_wake(app: &App) -> Duration {
     // Nothing time-dependent is drawn behind the example screen, so the 1 s
     // cap is only for the stop flag and autosave. The clock itself keeps running.
     if let Some(g) = app.game.as_ref().filter(|g| !header_hidden(app, g)) {
-        if running(g) {
+        if g.running() {
             let into = Duration::from_nanos(u64::from(g.elapsed().subsec_nanos()));
             wait = wait.min(Duration::from_secs(1) - into + Duration::from_millis(1));
         }
-        if g.message(MESSAGE_TTL).is_some()
+        if g.message(ui::MESSAGE_TTL).is_some()
             && let Some((_, at)) = &g.status
         {
-            wait = wait.min(MESSAGE_TTL.saturating_sub(at.elapsed()) + Duration::from_millis(1));
+            wait =
+                wait.min(ui::MESSAGE_TTL.saturating_sub(at.elapsed()) + Duration::from_millis(1));
         }
     }
     wait

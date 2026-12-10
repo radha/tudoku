@@ -197,11 +197,16 @@ impl Game {
     }
 
     pub fn elapsed(&self) -> Duration {
-        if self.paused || self.completed {
-            self.banked
-        } else {
+        if self.running() {
             self.banked + self.started.elapsed()
+        } else {
+            self.banked
         }
+    }
+
+    /// The clock is going: neither paused nor finished.
+    pub fn running(&self) -> bool {
+        !self.paused && !self.completed
     }
 
     /// Pause or resume the timer. While paused the board is hidden.
@@ -254,7 +259,7 @@ impl Game {
     /// Enter a digit: place the value, or toggle a pencil mark in notes
     /// mode. True when the board changed.
     pub fn enter_digit(&mut self, digit: u8) -> bool {
-        if self.completed || self.paused {
+        if !self.running() {
             return false;
         }
         debug_assert!((1..=9).contains(&digit));
@@ -299,7 +304,7 @@ impl Game {
     /// Clear the selected cell (value + notes) unless it is a given. True
     /// when there was something to clear.
     pub fn erase(&mut self) -> bool {
-        if self.completed || self.paused {
+        if !self.running() {
             return false;
         }
         let i = self.selected_idx();
@@ -342,7 +347,7 @@ impl Game {
     /// Step back one edit. A solved puzzle stays solved. Mistakes stay
     /// counted: the counter is cumulative.
     pub fn undo(&mut self) -> bool {
-        if self.paused || self.completed {
+        if !self.running() {
             return false;
         }
         let Some(e) = self.undo.pop() else {
@@ -358,7 +363,7 @@ impl Game {
     /// counted twice. Redo never solves the puzzle: it only goes back to
     /// boards that were undone, and a solved one can't be.
     pub fn redo(&mut self) -> bool {
-        if self.paused || self.completed {
+        if !self.running() {
             return false;
         }
         let Some(e) = self.redo.pop() else {
@@ -406,7 +411,7 @@ impl Game {
     /// makes sense when the notes are full candidates. One undo entry
     /// covers the whole step. False means nothing was applied.
     pub fn apply_step(&mut self, step: &Step, mode: NoteMode) -> bool {
-        if self.completed || self.paused {
+        if !self.running() {
             return false;
         }
         match &step.effect {
@@ -437,7 +442,7 @@ impl Game {
     /// Place the right digit in `cell`, as the tutor's "put it in for me".
     /// False if the game is paused or finished, so nothing was placed.
     pub fn place_answer(&mut self, cell: usize) -> bool {
-        if self.completed || self.paused {
+        if !self.running() {
             return false;
         }
         self.place_correct(cell, self.solution[cell]);
