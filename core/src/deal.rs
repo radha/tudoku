@@ -167,28 +167,12 @@ pub fn suits(t: Technique, grade: &Grade, wide: bool) -> bool {
     grade.uses(t) && (wide || level_of(grade.hardest) == level_of(t))
 }
 
-/// Whether a puzzle could need `t`, from its givens alone. Cheap, and
-/// never false for a puzzle whose solve uses `t`: in solve order a
-/// hidden quad only fires in a house with nine empty cells (fewer, and
-/// the other cells form a naked set tried first).
-fn could_use(t: Technique, puzzle: &Board) -> bool {
-    match t {
-        Technique::HiddenQuad => sudoku::HOUSES
-            .iter()
-            .any(|h| h.iter().all(|&i| puzzle[usize::from(i)] == 0)),
-        _ => true,
-    }
-}
-
 /// One attempt at a puzzle for practising `t`: dig as `deal` does for
 /// `t`'s level and keep the puzzle if it suits.
 fn try_practice<R: Rng>(t: Technique, wide: bool, rng: &mut R) -> Option<Deal> {
     let level = level_of(t);
     let solution = sudoku::full_solution(rng);
     let puzzle = sudoku::dig(&solution, level.holes(), rng);
-    if !could_use(t, &puzzle) {
-        return None;
-    }
     let ceiling = if wide {
         *Technique::ALL.last().expect("there are techniques")
     } else {
@@ -321,32 +305,6 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use std::sync::atomic::AtomicUsize;
-
-    // The argument is in `could_use`'s doc comment, and a run over 200,000
-    // seeded puzzles (34 hidden quad users, no violation) is the sampled
-    // evidence. This pins one real quad user from that run.
-    #[test]
-    fn a_puzzle_that_uses_a_strategy_could_use_it() {
-        let full = *Technique::ALL.last().expect("there are techniques");
-        let quad = sudoku::parse_board(
-            "000100046009708010000006800380000402054000000000000050010004000007003564905002000",
-        )
-        .expect("a board");
-        let grade = logic::grade_within(&quad, full).expect("logic finishes it");
-        assert!(grade.uses(Technique::HiddenQuad));
-        assert!(could_use(Technique::HiddenQuad, &quad));
-
-        // A house with a given cannot hold a hidden quad; this puzzle has
-        // one in every house, so only techniques that don't look say yes.
-        let (puzzle, _) = sudoku::test_board();
-        assert!(
-            sudoku::HOUSES
-                .iter()
-                .all(|h| h.iter().any(|&i| puzzle[usize::from(i)] != 0))
-        );
-        assert!(!could_use(Technique::HiddenQuad, &puzzle));
-        assert!(could_use(Technique::Jellyfish, &puzzle));
-    }
 
     #[test]
     fn indices_match_order() {
