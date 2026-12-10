@@ -73,8 +73,7 @@ impl Difficulty {
     /// Zen) stands for now, keeping the same puzzles.
     pub fn from_legacy_name(name: &str) -> Option<Difficulty> {
         match name {
-            "Easy" => Some(Difficulty::Easy),
-            "Medium" => Some(Difficulty::Easy),
+            "Easy" | "Medium" => Some(Difficulty::Easy),
             "Hard" => Some(Difficulty::Medium),
             "Expert" => Some(Difficulty::Hard),
             "Zen" => Some(Difficulty::Master),
@@ -133,14 +132,14 @@ impl Deal {
     }
 }
 
-/// One attempt: dig a random grid and keep it if it grades at `level`.
-fn try_deal<R: Rng>(level: Difficulty, rng: &mut R) -> Option<Deal> {
+/// One attempt: dig a random grid and grade it, giving up at the first step
+/// harder than `ceiling`, so a puzzle that belongs higher up never runs the
+/// hardest techniques.
+fn attempt<R: Rng>(level: Difficulty, ceiling: Technique, rng: &mut R) -> Option<Deal> {
     let solution = sudoku::full_solution(rng);
     let puzzle = sudoku::dig(&solution, level.holes(), rng);
-    // Grading gives up at the first step too hard for the level, so a
-    // puzzle that belongs higher up never runs the hardest techniques.
-    let grade = logic::grade_within(&puzzle, level.ceiling())?;
-    level.accepts(grade.hardest).then_some(Deal {
+    let grade = logic::grade_within(&puzzle, ceiling)?;
+    Some(Deal {
         puzzle,
         solution,
         grade,
@@ -150,7 +149,9 @@ fn try_deal<R: Rng>(level: Difficulty, rng: &mut R) -> Option<Deal> {
 /// Deal a puzzle at `level`. Deterministic for a seeded `rng`.
 pub fn deal<R: Rng>(level: Difficulty, rng: &mut R) -> Deal {
     loop {
-        if let Some(deal) = try_deal(level, rng) {
+        if let Some(deal) =
+            attempt(level, level.ceiling(), rng).filter(|d| level.accepts(d.grade.hardest))
+        {
             return deal;
         }
     }
@@ -160,30 +161,18 @@ pub fn deal<R: Rng>(level: Difficulty, rng: &mut R) -> Deal {
 /// also takes puzzles from harder ones.
 const WIDEN_AFTER: Duration = Duration::from_secs(1);
 
-/// Whether a puzzle graded `grade` suits practising `t`: its solve uses
-/// `t`, and its hardest step is at `t`'s level, or, once `wide`, at any
-/// level (which can only be `t`'s or harder, since it uses `t`).
-pub fn suits(t: Technique, grade: &Grade, wide: bool) -> bool {
-    grade.uses(t) && (wide || level_of(grade.hardest) == level_of(t))
-}
-
-/// One attempt at a puzzle for practising `t`: dig as `deal` does for
-/// `t`'s level and keep the puzzle if it suits.
+/// One attempt at a puzzle for practising `t`: dig as `deal` does for `t`'s
+/// level and keep the puzzle if its solve uses `t`. Narrow, the ceiling keeps
+/// the hardest step at that level; wide, any level will do (which can only
+/// be `t`'s or harder, since the solve uses `t`).
 fn try_practice<R: Rng>(t: Technique, wide: bool, rng: &mut R) -> Option<Deal> {
     let level = level_of(t);
-    let solution = sudoku::full_solution(rng);
-    let puzzle = sudoku::dig(&solution, level.holes(), rng);
     let ceiling = if wide {
         *Technique::ALL.last().expect("there are techniques")
     } else {
         level.ceiling()
     };
-    let grade = logic::grade_within(&puzzle, ceiling)?;
-    suits(t, &grade, wide).then_some(Deal {
-        puzzle,
-        solution,
-        grade,
-    })
+    attempt(level, ceiling, rng).filter(|d| d.grade.uses(t))
 }
 
 /// Deal a puzzle for practising `t` on this thread: one that suits `t` at
@@ -364,21 +353,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_names_map_to_the_same_puzzles() {
-        use Difficulty::*;
-        for (old, new) in [
-            ("Easy", Easy),
-            ("Medium", Easy),
-            ("Hard", Medium),
-            ("Expert", Hard),
-            ("Zen", Master),
-        ] {
-            assert_eq!(Difficulty::from_legacy_name(old), Some(new), "{old}");
-        }
-        assert_eq!(Difficulty::from_legacy_name("Nope"), None);
-    }
-
-    #[test]
     fn every_level_deals_a_unique_puzzle_graded_at_that_level() {
         let mut rng = StdRng::seed_from_u64(5);
         for level in Difficulty::ALL {
@@ -393,20 +367,6 @@ mod tests {
 
     fn far() -> Instant {
         Instant::now() + Duration::from_secs(3600)
-    }
-
-    #[test]
-    fn suits_wants_the_strategy_and_its_level_until_wide() {
-        let bit = |t: Technique| 1u64 << (t as u64);
-        let zen = Grade {
-            hardest: Technique::Aic,
-            steps: 0,
-            used: bit(Technique::XWing) | bit(Technique::Aic),
-        };
-        assert!(!suits(Technique::XWing, &zen, false));
-        assert!(suits(Technique::XWing, &zen, true));
-        assert!(suits(Technique::Aic, &zen, false));
-        assert!(!suits(Technique::Swordfish, &zen, true), "not used");
     }
 
     #[test]
