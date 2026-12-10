@@ -1,11 +1,13 @@
 //! Single-digit patterns: one digit, a few strong links between its spots.
 //! Skyscraper, 2-String Kite, Crane and Empty Rectangle.
 
+use std::ops::Range;
+
 use super::{
     Cells, Grid, Link, LinkKind, Pattern, Role, SEEN, Step, Technique, cell_list, cells_in,
     house_name, rc, sees,
 };
-use crate::sudoku::{CELLS, HOUSES, N, box_of_cell, col_of, idx, row_of};
+use crate::sudoku::{HOUSES, N, box_of_cell, col_of, idx, row_of};
 
 /// Rows are houses 0..N, columns N..2N and boxes 2N..3N.
 const COLS: usize = N;
@@ -15,68 +17,86 @@ impl Grid {
     /// Two parallel conjugate pairs whose bases share a line but whose
     /// tops don't: one top must be the digit.
     pub(super) fn skyscraper(&self) -> Option<Step> {
-        self.chained_pairs(Technique::Skyscraper, |h1, h2, [a1, a2], [b1, b2]| {
-            let rows = h1 < COLS && h2 < COLS;
-            let cols = (COLS..BOXES).contains(&h1) && (COLS..BOXES).contains(&h2);
-            let cross = |c: usize| if rows { col_of(c) } else { row_of(c) };
-            let base = if rows { COLS + col_of(a2) } else { row_of(a2) };
-            ((rows || cols) && cross(a2) == cross(b1) && cross(a1) != cross(b2))
-                .then(|| (vec![h1, h2], base))
-        })
+        self.chained_pairs(
+            Technique::Skyscraper,
+            0..BOXES,
+            0..BOXES,
+            |h1, h2, [a1, a2], [b1, b2]| {
+                let rows = h1 < COLS && h2 < COLS;
+                let cols = (COLS..BOXES).contains(&h1) && (COLS..BOXES).contains(&h2);
+                let cross = |c: usize| if rows { col_of(c) } else { row_of(c) };
+                let base = if rows { COLS + col_of(a2) } else { row_of(a2) };
+                ((rows || cols) && cross(a2) == cross(b1) && cross(a1) != cross(b2))
+                    .then(|| (vec![h1, h2], base))
+            },
+        )
     }
 
     /// A row pair and a column pair joined through a box.
     pub(super) fn two_string_kite(&self) -> Option<Step> {
-        self.chained_pairs(Technique::TwoStringKite, |h1, h2, [_, a2], [b1, _]| {
-            let (row, col) = (h1 < COLS, (COLS..BOXES).contains(&h2));
-            let knot = BOXES + box_of_cell(a2);
-            (row && col && box_of_cell(a2) == box_of_cell(b1)).then(|| (vec![h1, h2, knot], knot))
-        })
+        self.chained_pairs(
+            Technique::TwoStringKite,
+            0..COLS,
+            COLS..BOXES,
+            |h1, h2, [_, a2], [b1, _]| {
+                let (row, col) = (h1 < COLS, (COLS..BOXES).contains(&h2));
+                let knot = BOXES + box_of_cell(a2);
+                (row && col && box_of_cell(a2) == box_of_cell(b1))
+                    .then(|| (vec![h1, h2, knot], knot))
+            },
+        )
     }
 
     /// A box pair and a line pair outside it, joined by a shared line.
     pub(super) fn crane(&self) -> Option<Step> {
-        self.chained_pairs(Technique::Crane, |h1, h2, [_, a2], [b1, _]| {
-            let b = h1.checked_sub(BOXES)?;
-            let outside = if h2 < COLS {
-                h2 / 3 != b / 3
-            } else {
-                (h2 - COLS) / 3 != b % 3
-            };
-            if h2 >= BOXES || !outside {
-                return None;
-            }
-            let link = if row_of(a2) == row_of(b1) {
-                row_of(a2)
-            } else if col_of(a2) == col_of(b1) {
-                COLS + col_of(a2)
-            } else {
-                return None;
-            };
-            Some((vec![h1, h2], link))
-        })
+        self.chained_pairs(
+            Technique::Crane,
+            BOXES..3 * N,
+            0..BOXES,
+            |h1, h2, [_, a2], [b1, _]| {
+                let b = h1.checked_sub(BOXES)?;
+                let outside = if h2 < COLS {
+                    h2 / 3 != b / 3
+                } else {
+                    (h2 - COLS) / 3 != b % 3
+                };
+                if h2 >= BOXES || !outside {
+                    return None;
+                }
+                let link = if row_of(a2) == row_of(b1) {
+                    row_of(a2)
+                } else if col_of(a2) == col_of(b1) {
+                    COLS + col_of(a2)
+                } else {
+                    return None;
+                };
+                Some((vec![h1, h2], link))
+            },
+        )
     }
 
     /// Two conjugate pairs on a digit, `a1 a2` and `b1 b2`, where `a2` and
     /// `b1` see each other: they can't both hold the digit, so `a1` or
-    /// `b2` does, and cells seeing both can't. `join` says whether the
-    /// two houses fit `technique`, and gives the houses to tint and the
-    /// house `a2` and `b1` share.
+    /// `b2` does, and cells seeing both can't. The first pair comes from a
+    /// house in `first`, the second from one in `second`. `join` says
+    /// whether the two houses fit `technique`, and gives the houses to
+    /// tint and the house `a2` and `b1` share.
     fn chained_pairs(
         &self,
         technique: Technique,
+        first: Range<usize>,
+        second: Range<usize>,
         join: impl Fn(usize, usize, [usize; 2], [usize; 2]) -> Option<(Vec<usize>, usize)>,
     ) -> Option<Step> {
+        let span = first.start.min(second.start)..first.end.max(second.end);
         for digit in 1..=9u8 {
             let bit = 1u16 << digit;
-            let spots: Cells = (0..CELLS)
-                .filter(|&c| self.cands[c] & bit != 0)
-                .fold(0, |s, c| s | 1 << c);
-            let pairs: Vec<(usize, [usize; 2])> = (0..HOUSES.len())
-                .filter_map(|h| self.conjugates(h, digit).map(|(a, b)| (h, [a, b])))
-                .collect();
-            for &(h1, pa) in &pairs {
-                for &(h2, pb) in &pairs {
+            let mut pairs = [None; HOUSES.len()];
+            for h in span.clone() {
+                pairs[h] = self.conjugates(h, digit).map(|(a, b)| (h, [a, b]));
+            }
+            for &(h1, pa) in pairs[first.clone()].iter().flatten() {
+                for &(h2, pb) in pairs[second.clone()].iter().flatten() {
                     for a in [pa, [pa[1], pa[0]]] {
                         for b in [pb, [pb[1], pb[0]]] {
                             let [a1, a2] = a;
@@ -90,7 +110,9 @@ impl Grid {
                                 continue;
                             };
                             let pattern_cells = four.iter().fold(0 as Cells, |s, &c| s | 1 << c);
-                            let seeing = SEEN[a1] & SEEN[b2] & spots & !pattern_cells;
+                            let seeing: Cells = cells_in(SEEN[a1] & SEEN[b2] & !pattern_cells)
+                                .filter(|&c| self.cands[c] & bit != 0)
+                                .fold(0, |s, c| s | 1 << c);
                             if seeing == 0 {
                                 continue;
                             }
