@@ -2,8 +2,8 @@
 //! and claiming, and naked and hidden subsets.
 
 use super::{
-    Grid, Pattern, Role, Step, Technique, a_digit, bits, cell_list, digit_choice, digit_list,
-    house_name, rc, sees, subsets,
+    Cells, Grid, Pattern, Role, Step, Technique, a_digit, bits, cell_list, cells_in, digit_choice,
+    digit_list, house_name, rc, sees, subsets,
 };
 use crate::sudoku::{ALL_DIGITS, CELLS, HOUSES, N, box_of_cell, col_of, row_of};
 
@@ -39,7 +39,13 @@ impl Grid {
                     a_digit(digit),
                 )
             });
-            return Some(self.placing(Technique::FullHouse, cell, digit, pattern, why));
+            return Some(Self::placing(
+                Technique::FullHouse,
+                cell,
+                digit,
+                pattern,
+                why,
+            ));
         }
         None
     }
@@ -53,7 +59,13 @@ impl Grid {
             ..Pattern::default()
         });
         let why = self.why(|| format!("{} has only one candidate left: {digit}.", rc(cell)));
-        Some(self.placing(Technique::NakedSingle, cell, digit, pattern, why))
+        Some(Self::placing(
+            Technique::NakedSingle,
+            cell,
+            digit,
+            pattern,
+            why,
+        ))
     }
 
     /// A digit with one spot left in a house goes there.
@@ -84,7 +96,13 @@ impl Grid {
                 });
                 let why = self
                     .why(|| format!("In {}, {digit} fits only in {}.", house_name(h), rc(cell)));
-                return Some(self.placing(Technique::HiddenSingle, cell, digit, pattern, why));
+                return Some(Self::placing(
+                    Technique::HiddenSingle,
+                    cell,
+                    digit,
+                    pattern,
+                    why,
+                ));
             }
         }
         None
@@ -130,58 +148,53 @@ impl Grid {
             if pos.count_ones() < 2 {
                 continue;
             }
-            let mut spots = [0; N];
-            let mut n = 0;
-            for p in bits(pos) {
-                spots[n] = usize::from(HOUSES[h][p]);
-                n += 1;
+            let cell = |p: usize| usize::from(HOUSES[h][p]);
+            let first = cell(pos.trailing_zeros() as usize);
+            // The other house all of these cells share, if any: a row or
+            // column of a box (positions 3r..3r+3, or every third from
+            // c), or the box of a row's or column's three positions.
+            let within = |mask: u16| pos & !mask == 0;
+            let in_a_line = (0..3).any(|i| within(0b111 << (3 * i)));
+            let target = if h >= 2 * N {
+                if in_a_line {
+                    Some(row_of(first))
+                } else if (0..3).any(|j| within(0b001_001_001 << j)) {
+                    Some(N + col_of(first))
+                } else {
+                    None
+                }
+            } else {
+                in_a_line.then(|| 2 * N + box_of_cell(first))
+            };
+            let Some(t) = target else {
+                continue;
+            };
+            let cells: Cells = bits(pos).fold(0, |m, p| m | 1 << cell(p));
+            let removals: Vec<(usize, u16)> = HOUSES[t]
+                .iter()
+                .map(|&c| usize::from(c))
+                .filter(|&c| cells >> c & 1 == 0 && self.cands[c] & bit != 0)
+                .map(|c| (c, bit))
+                .collect();
+            if removals.is_empty() {
+                continue;
             }
-            let cells = &spots[..n];
-            let same = |f: fn(usize) -> usize| cells.iter().all(|&c| f(c) == f(cells[0]));
-            // The other houses all of these cells share.
-            let mut shared = [0; 2];
-            let mut count = 0;
-            if h >= 2 * N {
-                if same(row_of) {
-                    shared[count] = row_of(cells[0]);
-                    count += 1;
-                }
-                if same(col_of) {
-                    shared[count] = N + col_of(cells[0]);
-                    count += 1;
-                }
-            } else if same(box_of_cell) {
-                shared[count] = 2 * N + box_of_cell(cells[0]);
-                count += 1;
-            }
-            let targets = &shared[..count];
-            for &t in targets {
-                let removals: Vec<(usize, u16)> = HOUSES[t]
-                    .iter()
-                    .map(|&c| usize::from(c))
-                    .filter(|&c| !cells.contains(&c) && self.cands[c] & bit != 0)
-                    .map(|c| (c, bit))
-                    .collect();
-                if removals.is_empty() {
-                    continue;
-                }
-                let pattern = self.pattern(|| Pattern {
-                    digit: Some(digit),
-                    houses: vec![h, t],
-                    marks: self.marks(cells.iter().copied(), bit, Role::Key),
-                    ..Pattern::default()
-                });
-                let why = self.why(|| {
-                    format!(
-                        "In {}, every {digit} is in {}, so the rest of {} can't be {digit}.",
-                        house_name(h),
-                        house_name(t),
-                        house_name(t)
-                    )
-                });
-                if let Some(step) = self.eliminating(technique, removals, pattern, why) {
-                    return Some(step);
-                }
+            let pattern = self.pattern(|| Pattern {
+                digit: Some(digit),
+                houses: vec![h, t],
+                marks: self.marks(cells_in(cells), bit, Role::Key),
+                ..Pattern::default()
+            });
+            let why = self.why(|| {
+                format!(
+                    "In {}, every {digit} is in {}, so the rest of {} can't be {digit}.",
+                    house_name(h),
+                    house_name(t),
+                    house_name(t)
+                )
+            });
+            if let Some(step) = self.eliminating(technique, removals, pattern, why) {
+                return Some(step);
             }
         }
         None

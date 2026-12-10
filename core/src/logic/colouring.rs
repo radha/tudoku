@@ -5,8 +5,8 @@
 //! colours, and one colour is all the digit while the other has none.
 
 use super::{
-    Cells, Grid, Link, LinkKind, Pattern, Role, SEEN, Step, Technique, a_digit, are, bits,
-    cell_list, cells_in, listing, rc, sees,
+    Cells, Grid, HOUSE_CELLS, Link, LinkKind, Pattern, Role, SEEN, Step, Technique, a_digit, are,
+    bits, cell_list, cells_in, listing, rc, sees,
 };
 use crate::sudoku::{CELLS, HOUSES, N, box_of_cell, col_of, row_of};
 
@@ -233,11 +233,13 @@ impl Grid {
     }
 
     /// The candidates `c`'s `d` has a strong link to.
-    fn strong_partners(&self, (c, d): Cand) -> Vec<Cand> {
+    /// `spots` is where each digit fits, as `spots` gives it.
+    fn strong_partners(&self, spots: &[Cells; 10], (c, d): Cand) -> Vec<Cand> {
         let mut out = Vec::new();
         for h in [row_of(c), N + col_of(c), 2 * N + box_of_cell(c)] {
-            if let Some((a, b)) = self.conjugates(h, d) {
-                let other = (if a == c { b } else { a }, d);
+            let here = HOUSE_CELLS[h] & spots[usize::from(d)];
+            if here.count_ones() == 2 {
+                let other = ((here & !(1 << c)).trailing_zeros() as usize, d);
                 if !out.contains(&other) {
                     out.push(other);
                 }
@@ -255,11 +257,12 @@ impl Grid {
     fn clusters(&self) -> Vec<Cluster> {
         let id = |(c, d): Cand| c * 10 + usize::from(d);
         let mut colour: Vec<Option<usize>> = vec![None; CELLS * 10];
+        let spots = self.spots();
         let mut clusters = Vec::new();
         for c in 0..CELLS {
             for d in bits(self.cands[c]).map(|d| d as u8) {
                 let start = (c, d);
-                if colour[id(start)].is_some() || self.strong_partners(start).is_empty() {
+                if colour[id(start)].is_some() || self.strong_partners(&spots, start).is_empty() {
                     continue;
                 }
                 colour[id(start)] = Some(0);
@@ -271,7 +274,7 @@ impl Grid {
                     let here = members[at];
                     at += 1;
                     let want = 1 - colour[id(here)].unwrap_or(0);
-                    for other in self.strong_partners(here) {
+                    for other in self.strong_partners(&spots, here) {
                         let link = (here.min(other), here.max(other));
                         if !links.contains(&link) {
                             links.push(link);

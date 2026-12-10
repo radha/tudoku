@@ -90,9 +90,8 @@ impl Grid {
         key: u16,
         houses: Vec<usize>,
     ) -> Pattern {
-        let cells_of = |ks: &[usize]| -> Vec<usize> { ks.iter().map(|&k| corners[k]).collect() };
-        let mut marks = self.marks(cells_of(floor), pair, Role::Other);
-        marks.extend(self.marks(cells_of(roof), key, Role::Key));
+        let mut marks = self.marks(corner_cells(corners, floor), pair, Role::Other);
+        marks.extend(self.marks(corner_cells(corners, roof), key, Role::Key));
         Pattern {
             cells: corners.to_vec(),
             houses,
@@ -116,7 +115,7 @@ impl Grid {
                 "{} are only {}. If {} were {} too, the four cells could swap {} for a \
              second solution, but the puzzle has just one (Unique Rectangle type 1). \
              So {} can't be {}.",
-                cell_list(&floor.iter().map(|&k| corners[k]).collect::<Vec<_>>()),
+                cell_list(&corner_cells(corners, floor)),
                 digit_choice(pair),
                 rc(odd),
                 digit_choice(pair),
@@ -155,7 +154,7 @@ impl Grid {
                 "{} are only {}. If neither of {} and {} were {}, the four cells could swap {} \
              for a second solution, but the puzzle has just one (Unique Rectangle type 2). \
              So one of them is {}, and {} can't be {}.",
-                cell_list(&floor.iter().map(|&k| corners[k]).collect::<Vec<_>>()),
+                cell_list(&corner_cells(corners, floor)),
                 digit_choice(pair),
                 rc(a),
                 rc(b),
@@ -186,13 +185,8 @@ impl Grid {
     ) -> Option<Step> {
         let [a, b] = [corners[roof[0]], corners[roof[1]]];
         let (extra_a, extra_b) = (self.cands[a] & !pair, self.cands[b] & !pair);
-        if extra_a == 0 || extra_b == 0 {
-            return None;
-        }
         let extras = extra_a | extra_b;
-        for house in (0..HOUSES.len())
-            .filter(|&h| HOUSES[h].contains(&(a as u8)) && HOUSES[h].contains(&(b as u8)))
-        {
+        for house in shared_houses(a, b) {
             let others: Vec<usize> = HOUSES[house]
                 .iter()
                 .map(|&c| usize::from(c))
@@ -221,7 +215,7 @@ impl Grid {
                          swap {} for a second solution, but the puzzle has just one \
                          (Unique Rectangle type 3). So one of them is {}. As one cell, with \
                          {} they make {} cells fitting only {}. No other cell in {} can be {}.",
-                            cell_list(&floor.iter().map(|&k| corners[k]).collect::<Vec<_>>()),
+                            cell_list(&corner_cells(corners, floor)),
                             digit_choice(pair),
                             rc(a),
                             rc(b),
@@ -264,7 +258,7 @@ impl Grid {
         [x, y]: [usize; 2],
     ) -> Option<Step> {
         let [a, b] = [corners[roof[0]], corners[roof[1]]];
-        let house = (0..HOUSES.len()).find(|&h| {
+        let house = shared_houses(a, b).find(|&h| {
             self.conjugates(h, x as u8)
                 .is_some_and(|(p, q)| (p, q) == (a, b) || (p, q) == (b, a))
         })?;
@@ -274,7 +268,7 @@ impl Grid {
                 "{} are only {}. In {}, {x} fits only in {} and {}, so one of them is {x}. \
              If either were {y}, the four cells could swap {} for a second solution, \
              but the puzzle has just one (Unique Rectangle type 4). So neither is {y}.",
-                cell_list(&floor.iter().map(|&k| corners[k]).collect::<Vec<_>>()),
+                cell_list(&corner_cells(corners, floor)),
                 digit_choice(pair),
                 house_name(house),
                 rc(a),
@@ -380,12 +374,7 @@ impl Grid {
         let count = self.fits_per_house();
         // Without digit `d` in the odd cell, each digit must fit twice
         // (or not at all) in every house.
-        let digit = bits(self.cands[odd]).find(|&d| {
-            HOUSES.iter().enumerate().all(|(h, house)| {
-                let here = house.iter().any(|&c| usize::from(c) == odd);
-                (1..=N).all(|e| matches!(count[h][e] - u8::from(here && e == d), 0 | 2))
-            })
-        })?;
+        let digit = bits(self.cands[odd]).find(|&d| leaves_a_bug(count, &[odd], &[1 << d]))?;
         let why = self.why(|| {
             format!(
                 "Every empty cell fits two digits, except {} with {}. If {} weren't {digit}, \
@@ -403,7 +392,13 @@ impl Grid {
             all_notes: true,
             ..Pattern::default()
         });
-        Some(self.placing(Technique::BugPlusOne, odd, digit as u8, pattern, why))
+        Some(Self::placing(
+            Technique::BugPlusOne,
+            odd,
+            digit as u8,
+            pattern,
+            why,
+        ))
     }
 
     /// BUG+1 with two or more extras: every empty cell fits two digits
@@ -891,6 +886,22 @@ impl Path {
     fn can_close(&self, left: usize) -> bool {
         (0..3).all(|kind| (self.once >> (kind * N) & ((1 << N) - 1)).count_ones() as usize <= left)
     }
+}
+
+/// The corners of a rectangle at `ks`.
+fn corner_cells(corners: [usize; 4], ks: &[usize]) -> Vec<usize> {
+    ks.iter().map(|&k| corners[k]).collect()
+}
+
+/// The houses cells `a` and `b` share, rows first, then columns, then boxes.
+fn shared_houses(a: usize, b: usize) -> impl Iterator<Item = usize> {
+    [
+        (row_of(a), row_of(b)),
+        (N + col_of(a), N + col_of(b)),
+        (2 * N + box_of_cell(a), 2 * N + box_of_cell(b)),
+    ]
+    .into_iter()
+    .filter_map(|(x, y)| (x == y).then_some(x))
 }
 
 /// For each house, how many of its cells each digit fits.

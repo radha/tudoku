@@ -504,7 +504,6 @@ impl Grid {
     }
 
     fn placing(
-        &self,
         technique: Technique,
         cell: usize,
         digit: u8,

@@ -753,12 +753,9 @@ impl Grid {
                 cells
             };
             let sides = [side(0), side(1)];
-            let targets: Vec<usize> = (0..CELLS)
-                .filter(|&t| {
-                    self.cands[t] & pair != 0
-                        && colour[t].is_none()
-                        && sides.iter().all(|s| s.iter().any(|&c| sees(t, c)))
-                })
+            let seen_by = |side: &[usize]| side.iter().fold(0, |m, &c| m | SEEN[c]);
+            let targets: Vec<usize> = cells_in(seen_by(&sides[0]) & seen_by(&sides[1]))
+                .filter(|&t| self.cands[t] & pair != 0 && colour[t].is_none())
                 .collect();
             if targets.is_empty() {
                 continue;
