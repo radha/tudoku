@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use super::{
-    Cells, Grid, Link, LinkKind, Pattern, Role, SEEN, Step, Technique, cell_list, cells_in,
+    Cells, Grid, Link, LinkKind, Pattern, Role, SEEN, Step, Technique, bits, cell_list, cells_in,
     house_name, rc, sees,
 };
 use crate::sudoku::{HOUSES, N, box_of_cell, col_of, idx, row_of};
@@ -174,14 +174,15 @@ impl Grid {
     pub(super) fn empty_rectangle(&self) -> Option<Step> {
         for digit in 1..=9u8 {
             let bit = 1u16 << digit;
+            let lines: [Option<(usize, usize)>; 2 * N] =
+                std::array::from_fn(|l| self.conjugates(l, digit));
+            if lines.iter().all(Option::is_none) {
+                continue;
+            }
             for b in 0..N {
                 let (br, bc) = (b / 3 * 3, b % 3 * 3);
-                let spots: Vec<usize> = HOUSES[BOXES + b]
-                    .iter()
-                    .map(|&c| usize::from(c))
-                    .filter(|&c| self.cands[c] & bit != 0)
-                    .collect();
-                if spots.len() < 2 {
+                let spots = self.positions(&HOUSES[BOXES + b], bit);
+                if spots.count_ones() < 2 {
                     continue;
                 }
                 // Case 1 reads a column pair, case 2 the same with rows and
@@ -190,19 +191,35 @@ impl Grid {
                 for swap in [false, true] {
                     let at = |p: usize, s: usize| if swap { idx(s, p) } else { idx(p, s) };
                     let prim = |c: usize| if swap { col_of(c) } else { row_of(c) };
-                    let sec = |c: usize| if swap { row_of(c) } else { col_of(c) };
                     let (pbase, sbase) = if swap { (bc, br) } else { (br, bc) };
+                    // The box's rows (columns when swapped) and columns
+                    // (rows) as masks over its nine spots.
+                    let row_mask = |i: usize| {
+                        if swap {
+                            0b001_001_001u16 << i
+                        } else {
+                            0b111u16 << (3 * i)
+                        }
+                    };
+                    let col_mask = |i: usize| {
+                        if swap {
+                            0b111u16 << (3 * i)
+                        } else {
+                            0b001_001_001u16 << i
+                        }
+                    };
                     for r in pbase..pbase + 3 {
                         for c in sbase..sbase + 3 {
-                            let on_cross = spots.iter().all(|&s| prim(s) == r || sec(s) == c);
-                            let all_r = spots.iter().all(|&s| prim(s) == r);
-                            let all_c = spots.iter().all(|&s| sec(s) == c);
-                            if !on_cross || all_r || all_c {
+                            let (on_r, on_c) = (row_mask(r - pbase), col_mask(c - sbase));
+                            if spots & !(on_r | on_c) != 0
+                                || spots & !on_r == 0
+                                || spots & !on_c == 0
+                            {
                                 continue;
                             }
                             for x in (0..N).filter(|x| !(sbase..sbase + 3).contains(x)) {
                                 let line = if swap { x } else { COLS + x };
-                                let Some((p, q)) = self.conjugates(line, digit) else {
+                                let Some((p, q)) = lines[line] else {
                                     continue;
                                 };
                                 for (near, far) in [(p, q), (q, p)] {
@@ -213,12 +230,12 @@ impl Grid {
                                     if self.cands[target] & bit == 0 {
                                         continue;
                                     }
-                                    let (rn, cn, xn) = if swap {
-                                        (format!("column {}", r + 1), format!("row {}", c + 1), x)
-                                    } else {
-                                        (format!("row {}", r + 1), format!("column {}", c + 1), x)
-                                    };
                                     let why = self.why(|| {
+                                        let (rn, cn) = if swap {
+                                            (format!("column {}", r + 1), format!("row {}", c + 1))
+                                        } else {
+                                            (format!("row {}", r + 1), format!("column {}", c + 1))
+                                        };
                                         format!(
                                             "In box {}, every {digit} is in {rn} or {cn}. \
                                          In {} {}, {digit} is {} or {}. \
@@ -227,7 +244,7 @@ impl Grid {
                                          it. Either way {} can't be {digit}.",
                                             b + 1,
                                             if swap { "row" } else { "column" },
-                                            xn + 1,
+                                            x + 1,
                                             rc(near),
                                             rc(far),
                                             rc(near),
@@ -239,7 +256,7 @@ impl Grid {
                                     });
                                     let mut marks = self.marks([near, far], bit, Role::Key);
                                     marks.extend(self.marks(
-                                        spots.iter().copied(),
+                                        bits(spots).map(|p| usize::from(HOUSES[BOXES + b][p])),
                                         bit,
                                         Role::Other,
                                     ));
