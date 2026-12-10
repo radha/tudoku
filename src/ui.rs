@@ -2265,24 +2265,24 @@ mod tests {
         app
     }
 
-    /// The same game with `overlay` on top.
-    fn app_over_game(overlay: Overlay) -> App {
-        let mut app = app_mid_solve();
-        app.overlays.push(overlay);
-        app
-    }
-
-    /// The same title, library or game screens with `overlay` on top.
+    /// `app` with `overlay` on top.
     fn with_overlay(mut app: App, overlay: Overlay) -> App {
         app.overlays.push(overlay);
         app
     }
 
-    /// Every screen the lean pass could touch, by name, at 110x50.
-    fn pinned_screens() -> Vec<(String, App)> {
-        use crate::app::Ask;
+    /// The mid-solve game with `overlay` on top.
+    fn app_over_game(overlay: Overlay) -> App {
+        with_overlay(app_mid_solve(), overlay)
+    }
+
+    /// Every screen the lean pass could touch, by name, at 110x50. Each is
+    /// handed to `show` as soon as it is built, so a game's running timer
+    /// is drawn within moments of starting and reads 00:00.
+    fn pinned_screens(show: &mut impl FnMut(String, App)) {
+        use crate::app::{Ask, EXAMPLE_STAGES};
+        use crate::tutor::examples::example;
         use std::time::Duration;
-        let mut screens: Vec<(String, App)> = Vec::new();
         let stats_app = || {
             let mut app = App::new(Store::none());
             app.stats
@@ -2291,19 +2291,19 @@ mod tests {
                 .record(Difficulty::Hard, Duration::from_secs(900), 1);
             app
         };
-        screens.push(("title".into(), App::new(Store::none())));
+        show("title".into(), App::new(Store::none()));
         let mut resuming = App::new(Store::none());
         resuming.resume = Some(app_mid_solve().game.unwrap());
-        screens.push(("title with continue".into(), resuming));
-        screens.push((
+        show("title with continue".into(), resuming);
+        show(
             "title over stats".into(),
             with_overlay(stats_app(), Overlay::Stats),
-        ));
-        screens.push((
+        );
+        show(
             "title over levels".into(),
             with_overlay(App::new(Store::none()), Overlay::Levels { cursor: 2 }),
-        ));
-        screens.push(("game mid-solve".into(), app_mid_solve()));
+        );
+        show("game mid-solve".into(), app_mid_solve());
         for (presses, name) in [
             (1, "try first"),
             (2, "nudge"),
@@ -2314,7 +2314,7 @@ mod tests {
             for _ in 0..presses {
                 app.apply(Action::Tutor);
             }
-            screens.push((format!("tutor {name}"), app));
+            show(format!("tutor {name}"), app);
         }
         // A real XY-Wing, shown on the board.
         let p = parse_board(
@@ -2335,16 +2335,16 @@ mod tests {
             advice: Advice::Step(step),
             stage: TutorStage::ShowMe,
         });
-        screens.push(("show me on the xy-wing board".into(), xy));
+        show("show me on the xy-wing board".into(), xy);
         for &t in Technique::ALL {
-            if crate::tutor::examples::example(t).is_none() {
+            if example(t).is_none() {
                 continue;
             }
-            for stage in 0..crate::app::EXAMPLE_STAGES {
-                screens.push((
+            for stage in 0..EXAMPLE_STAGES {
+                show(
                     format!("explain {t:?} stage {stage}"),
                     crate::ui::tutor::tests::app_explaining(t, stage),
-                ));
+                );
             }
         }
         let reading = |library| {
@@ -2353,69 +2353,67 @@ mod tests {
             app.sync_example();
             app
         };
-        screens.push((
+        show(
             "library map".into(),
             reading(Library::Map {
                 at: Technique::Skyscraper,
             }),
-        ));
-        for stage in 0..crate::app::EXAMPLE_STAGES {
-            screens.push((
+        );
+        for stage in 0..EXAMPLE_STAGES {
+            show(
                 format!("library lesson stage {stage}"),
                 reading(Library::Lesson {
                     at: Technique::NakedPair,
                     stage,
                 }),
-            ));
+            );
         }
-        screens.push(("popup help".into(), app_over_game(Overlay::Help)));
-        screens.push((
+        show("popup help".into(), app_over_game(Overlay::Help));
+        show(
             "popup levels".into(),
             app_over_game(Overlay::Levels { cursor: 1 }),
-        ));
-        screens.push(("popup won".into(), app_over_game(Overlay::Won)));
-        screens.push(("popup stats".into(), {
+        );
+        show("popup won".into(), app_over_game(Overlay::Won));
+        show("popup stats".into(), {
             let mut app = app_mid_solve();
             app.stats = stats_app().stats;
             with_overlay(app, Overlay::Stats)
-        }));
+        });
         for (name, ask) in [
             ("new game", Ask::NewGame(Difficulty::Hard)),
             ("restart", Ask::Restart),
             ("practise", Ask::Practise(Technique::XYWing)),
         ] {
-            screens.push((
+            show(
                 format!("popup confirm {name}"),
                 app_over_game(Overlay::Confirm(ask)),
-            ));
+            );
         }
-        screens.push((
+        show(
             "popup searching".into(),
             app_over_game(Overlay::Searching(Technique::XYWing)),
-        ));
-        screens.push((
+        );
+        show(
             "popup search failed".into(),
             app_over_game(Overlay::SearchFailed(Technique::XYWing)),
-        ));
+        );
         let mut paused = app_mid_solve();
         paused.pause();
-        screens.push(("popup paused".into(), paused));
-        screens
+        show("popup paused".into(), paused);
     }
 
     #[test]
     fn frames_are_unchanged() {
         // Every drawn cell (symbol, colours, modifiers) of every screen,
         // folded into one digest, so a refactor of the drawing code that
-        // changes a pixel fails here. The timer reads 00:00 on the screens
-        // that show one: each is drawn within moments of being built.
+        // changes a pixel fails here.
         let mut all = 0xcbf2_9ce4_8422_2325;
         let mut report = String::new();
-        for (name, app) in pinned_screens() {
+        pinned_screens(&mut |name, app| {
             let h = frame_hash(&name, &app);
             report.push_str(&format!("{h:016x}  {name}\n"));
             all = fnv(&h.to_le_bytes(), all);
-        }
+        });
         assert_eq!(
             all, 0x094b_75a9_0456_89fc,
             "a drawn frame changed; per screen:\n{report}"
