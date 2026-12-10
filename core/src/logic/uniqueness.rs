@@ -34,13 +34,17 @@ impl Grid {
     }
 
     fn rectangle(&self, corners: [usize; 4], kind: Technique) -> Option<Step> {
+        // A filled cell has no candidates, so `common` also rules those out.
+        let common = corners.iter().fold(!0, |m, &c| m & self.cands[c]);
+        if common.count_ones() < 2 {
+            return None;
+        }
         let mut boxes = corners.map(box_of_cell);
         boxes.sort_unstable();
         let spread = 1 + boxes.windows(2).filter(|w| w[0] != w[1]).count();
-        if spread != 2 || corners.iter().any(|&c| self.values[c] != 0) {
+        if spread != 2 {
             return None;
         }
-        let common = corners.iter().fold(!0, |m, &c| m & self.cands[c]);
         for x in bits(common) {
             for y in bits(common).filter(|&y| y > x) {
                 let pair = 1 << x | 1 << y;

@@ -691,6 +691,23 @@ mod tests {
     }
 
     #[test]
+    fn a_filled_cell_has_no_candidates() {
+        // Rectangles lean on this: a corner with a value has no common digits.
+        let (puzzle, _) = test_board();
+        let grids = [
+            Grid::new(&puzzle),
+            Grid::with_candidates(&puzzle, &[ALL_DIGITS; CELLS]),
+        ];
+        for grid in &grids {
+            for i in 0..CELLS {
+                if grid.values[i] != 0 {
+                    assert_eq!(grid.cands[i], 0, "cell {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn subsets_and_bits() {
         assert_eq!(
             subsets(0b1011, 2).collect::<Vec<_>>(),
