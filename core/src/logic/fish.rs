@@ -93,6 +93,20 @@ impl Grid {
                 for set in subsets(eligible, k) {
                     let union = bits(set).fold(0, |m, l| m | lines[l]);
                     for cover in fin_covers(union, k) {
+                        // Rule the cover out on line masks: the fins' lines
+                        // both ways must fit one box, and a line of its band
+                        // off the base set must hold the digit in the fins'
+                        // chute of cover lines, or there is nothing to remove.
+                        let chute = 0b111 << (3 * ((union & !cover).trailing_zeros() / 3));
+                        let finned = bits(set)
+                            .filter(|&l| lines[l] & !cover != 0)
+                            .fold(0u16, |m, l| m | 1 << l);
+                        let band = 0b111 << (3 * (finned.trailing_zeros() / 3));
+                        if finned & !band != 0
+                            || !bits(band & !set).any(|l| lines[l] & cover & chute != 0)
+                        {
+                            continue;
+                        }
                         // The base spots outside the cover lines.
                         let fin_cells = || {
                             bits(set)
