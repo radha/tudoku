@@ -525,7 +525,7 @@ fn offline_check() {
 
 /// Developer tool: search dealt puzzles for a worked example of each
 /// strategy named in `names`, or of every one that has none yet, and print
-/// the lines for `src/tutor/examples.txt`. `--puzzles N` sets how many
+/// the lines for `core/src/tutor/examples.txt`. `--puzzles N` sets how many
 /// dealt puzzles to search (3000 by default).
 fn find_examples(args: &[String]) {
     let mut names = Vec::new();

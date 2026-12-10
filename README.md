@@ -184,5 +184,5 @@ cargo run --release -- --find-examples   # finds the tutor's worked examples sti
 
 `--find-examples` is a developer tool for the tutor's worked examples. It
 takes strategy names (`--find-examples X-Wing "naked pair"`) and prints
-lines for `src/tutor/examples.txt`; `--puzzles N` sets how many dealt
+lines for `core/src/tutor/examples.txt`; `--puzzles N` sets how many dealt
 puzzles to search (3000 by default).

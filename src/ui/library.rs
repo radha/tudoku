@@ -28,7 +28,8 @@ const MAP_W: u16 = 1 + 5 * COL_W - 2 + 4;
 /// The frame (2), the hint and headings (4), the longest column (Master's
 /// 14) and the foot: a blank, the gist line, a blank and the keys (4).
 const MAP_H: u16 = 24;
-/// One level's column: the longest name (18), and room between columns.
+/// One level's column: the longest name (18), and a two-space gap. The
+/// highlight bar, the rules and the click targets are all `COL_W - 2`.
 const COL_W: u16 = 20;
 /// Rows of the map's inside above the first technique: the hint, a blank
 /// line, the level headings and their rules.
@@ -153,14 +154,14 @@ fn draw_map(frame: &mut Frame, area: Rect, at: Technique, covered: bool, hits: &
                 Style::default().fg(INK)
             };
             spans.push(Span::styled(
-                format!("{:<w$}", heading(t), w = col_w - 1),
+                format!("{:<w$}", heading(t), w = col_w - 2),
                 style,
             ));
-            spans.push(Span::raw(" "));
+            spans.push(Span::raw("  "));
             let cell = Rect::new(
                 inner.x + INDENT.len() as u16 + k as u16 * COL_W,
                 inner.y + NAMES_Y + row as u16,
-                COL_W - 1,
+                COL_W - 2,
                 1,
             );
             push_hit(hits, cell, Some(Action::LibraryOpen(t)));
@@ -193,12 +194,14 @@ mod tests {
     use crate::app::{Action, App, Overlay};
     use crate::deal::Difficulty;
     use crate::library::Library;
+    use crate::library::column;
     use crate::logic::Technique;
     use crate::store::Store;
     use crate::tutor::lessons::gist;
     use crate::ui::tests::{W, draw, text};
     use crate::ui::tutor::heading;
-    use crate::ui::{MIN_H, MIN_W, hit_at};
+    use crate::ui::{Hit, MIN_H, MIN_W, SEL_BG, hit_at, render};
+    use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 
     fn reading(library: Library) -> App {
         let mut app = App::new(Store::none());
@@ -238,6 +241,56 @@ mod tests {
         assert!(screen.contains("Esc back to the menu"), "{screen}");
         assert!(screen.contains("LIBRARY"));
         assert!(!screen.contains("New game"), "the title menu is gone");
+    }
+
+    /// The map drawn at the minimum size, with the highlight on `at`:
+    /// the highlighted row's text, the number of cells with the highlight
+    /// background on it, the click targets and the popup's inner area.
+    fn highlighted_row(at: Technique) -> (String, usize, Vec<Hit>, Rect) {
+        let app = reading(Library::Map { at });
+        let mut terminal = Terminal::new(TestBackend::new(MIN_W, MIN_H)).unwrap();
+        let mut hits = Vec::new();
+        terminal.draw(|f| hits = render(f, &app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let popup = hits.iter().find(|h| h.action.is_none()).unwrap().rect;
+        let inner = Rect::new(popup.x + 2, popup.y + 1, popup.width - 4, popup.height - 2);
+        let open = Some(Action::LibraryOpen(at));
+        let own = hits.iter().find(|h| h.action == open).unwrap().rect;
+        let y = own.y;
+        let row: String = (0..MIN_W).map(|x| buf[(x, y)].symbol()).collect();
+        let lit = (0..MIN_W).filter(|&x| buf[(x, y)].bg == SEL_BG).count();
+        (row, lit, hits, inner)
+    }
+
+    #[test]
+    fn every_map_column_s_highlight_is_as_wide() {
+        let firsts: Vec<Technique> = Difficulty::ALL.iter().map(|&d| column(d)[0]).collect();
+        let mut counts = Vec::new();
+        for &t in &firsts {
+            let (_, lit, _, _) = highlighted_row(t);
+            counts.push(lit);
+        }
+        assert!(counts.windows(2).all(|w| w[0] == w[1]), "{counts:?}");
+        let (_, _, hits, inner) = highlighted_row(firsts[0]);
+        for &t in Technique::ALL {
+            let rect = hits
+                .iter()
+                .find(|h| h.action == Some(Action::LibraryOpen(t)))
+                .unwrap()
+                .rect;
+            assert!(inner.contains(rect.as_position()), "{t:?} starts outside");
+            assert!(rect.right() <= inner.right(), "{t:?} runs past {inner:?}");
+        }
+        let opens: Vec<Rect> = hits
+            .iter()
+            .filter(|h| matches!(h.action, Some(Action::LibraryOpen(_))))
+            .map(|h| h.rect)
+            .collect();
+        for (i, a) in opens.iter().enumerate() {
+            for b in &opens[i + 1..] {
+                assert!(!a.intersects(*b), "{a:?} overlaps {b:?}");
+            }
+        }
     }
 
     #[test]
