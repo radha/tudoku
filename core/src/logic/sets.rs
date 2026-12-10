@@ -14,12 +14,12 @@ use super::{
 };
 use crate::sudoku::{ALL_DIGITS, CELLS, HOUSES, N, col_of, row_of};
 
-/// An almost locked set: `cells`, all in `house`, fitting `digits`.
+/// An almost locked set: the cells of `set`, all in `house`, fitting
+/// `digits`.
+#[derive(Clone, Copy)]
 pub(super) struct Als {
-    pub(super) cells: Vec<usize>,
     pub(super) digits: u16,
     house: usize,
-    /// `cells` as a set.
     pub(super) set: Cells,
     /// For each digit, the cells of the set that fit it.
     pub(super) spots: [Cells; 10],
@@ -40,7 +40,6 @@ impl Als {
             }
         }
         Als {
-            cells: cells.to_vec(),
             digits,
             house,
             set: cells.iter().fold(0, |s, &c| s | 1 << c),
@@ -56,7 +55,7 @@ impl Als {
 
     /// The set as players read it: "r1c1, r1c2 (1, 2, 3)".
     pub(super) fn describe(&self) -> String {
-        let cells: Vec<String> = self.cells.iter().map(|&c| rc(c)).collect();
+        let cells: Vec<String> = cells_in(self.set).map(rc).collect();
         let digits: Vec<String> = bits(self.digits).map(|d| d.to_string()).collect();
         format!("{} ({})", cells.join(", "), digits.join(", "))
     }
@@ -75,7 +74,7 @@ fn restricted(a: &Als, b: &Als) -> u16 {
 fn houses_of(sets: &[&Als]) -> Vec<usize> {
     let mut houses: Vec<usize> = sets
         .iter()
-        .filter(|s| s.cells.len() > 1)
+        .filter(|s| s.set.count_ones() > 1)
         .map(|s| s.house)
         .collect();
     houses.sort_unstable();
@@ -85,7 +84,7 @@ fn houses_of(sets: &[&Als]) -> Vec<usize> {
 
 /// The cells of `sets`, in order, each once.
 fn cells_of(sets: &[&Als]) -> Vec<usize> {
-    let mut cells: Vec<usize> = sets.iter().flat_map(|s| s.cells.iter().copied()).collect();
+    let mut cells: Vec<usize> = sets.iter().flat_map(|s| cells_in(s.set)).collect();
     cells.sort_unstable();
     cells.dedup();
     cells
@@ -172,7 +171,7 @@ impl Grid {
             search.grow(0, 0);
         }
         let mut found = search.found;
-        found.sort_by_key(|s| s.cells.len());
+        found.sort_by_key(|s| s.set.count_ones());
         found
     }
 
@@ -193,7 +192,7 @@ impl Grid {
     pub(super) fn als_xz(&self) -> Option<Step> {
         let sets = self.almost_locked_sets(4);
         let spots = self.spots();
-        let start = |n: usize| sets.partition_point(|s| s.cells.len() < n);
+        let start = |n: usize| sets.partition_point(|s| (s.set.count_ones() as usize) < n);
         for total in 2..=8 {
             for na in 1..=total / 2 {
                 let nb = total - na;
@@ -534,12 +533,12 @@ impl Grid {
             )
         });
         let mut cells = vec![stem];
-        cells.extend(petals.iter().flat_map(|p| p.cells.iter().copied()));
+        cells.extend(petals.iter().flat_map(|p| cells_in(p.set)));
         let mut marks = self.marks(cells_of(petals), 1 << z, Role::Key);
         marks.extend(self.marks([stem], stem_digits, Role::Other));
         let mut links = Vec::new();
         for (d, p) in bits(stem_digits).zip(petals) {
-            marks.extend(self.marks(p.cells.iter().copied(), 1 << d, Role::Other));
+            marks.extend(self.marks(cells_in(p.set), 1 << d, Role::Other));
             links.push(Link {
                 from: (stem, d as u8),
                 to: (p.first(d), d as u8),

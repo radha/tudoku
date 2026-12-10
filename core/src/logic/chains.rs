@@ -256,7 +256,7 @@ impl<'a> Graph<'a> {
             .grid
             .almost_locked_sets(4)
             .into_iter()
-            .filter(|s| s.cells.len() >= 2)
+            .filter(|s| s.set.count_ones() >= 2)
             .collect();
         let mut by_digit = self.buckets();
         for (i, set) in sets.iter().enumerate() {
@@ -908,10 +908,16 @@ impl Grid {
         let named = named_sets(&graph, &nodes, &through);
         let mut cells = Vec::new();
         if !one_digit {
-            let in_sets = named.iter().flat_map(|&s| graph.sets[s].cells.iter());
-            for c in views.iter().flat_map(|v| v.cells.iter()).chain(in_sets) {
-                if !cells.contains(c) {
-                    cells.push(*c);
+            let in_sets = named
+                .iter()
+                .flat_map(|&s| super::cells_in(graph.sets[s].set));
+            for c in views
+                .iter()
+                .flat_map(|v| v.cells.iter().copied())
+                .chain(in_sets)
+            {
+                if !cells.contains(&c) {
+                    cells.push(c);
                 }
             }
         }
@@ -1651,7 +1657,7 @@ mod tests {
             .chain(
                 named
                     .iter()
-                    .flat_map(|&s| graph.sets[s].cells.iter().copied()),
+                    .flat_map(|&s| super::cells_in(graph.sets[s].set)),
             )
             .collect();
         cells.sort_unstable();
