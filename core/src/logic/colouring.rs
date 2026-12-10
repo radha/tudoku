@@ -179,11 +179,9 @@ impl Grid {
         let set = |side: &[usize]| side.iter().fold(0, |m: Cells, &c| m | 1 << c);
         let seen_by = |side: &[usize]| side.iter().fold(0, |m, &c| m | SEEN[c]);
         let [a, b] = &chain.colours;
-        let spots = (0..CELLS)
+        let targets: Vec<usize> = cells_in(!set(a) & !set(b) & seen_by(a) & seen_by(b))
             .filter(|&c| self.cands[c] & bit != 0)
-            .fold(0, |m: Cells, c| m | 1 << c);
-        let targets: Vec<usize> =
-            cells_in(spots & !set(a) & !set(b) & seen_by(a) & seen_by(b)).collect();
+            .collect();
         if targets.is_empty() {
             return None;
         }

@@ -97,6 +97,8 @@ impl Grid {
                         // both ways must fit one box, and a line of its band
                         // off the base set must hold the digit in the fins'
                         // chute of cover lines, or there is nothing to remove.
+                        // `fin_covers` never returns `cover == union`, so
+                        // `union & !cover` and `finned` below are never 0.
                         let chute = 0b111 << (3 * ((union & !cover).trailing_zeros() / 3));
                         let finned = bits(set)
                             .filter(|&l| lines[l] & !cover != 0)

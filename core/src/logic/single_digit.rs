@@ -110,13 +110,13 @@ impl Grid {
                                 continue;
                             };
                             let pattern_cells = four.iter().fold(0 as Cells, |s, &c| s | 1 << c);
-                            let seeing: Cells = cells_in(SEEN[a1] & SEEN[b2] & !pattern_cells)
-                                .filter(|&c| self.cands[c] & bit != 0)
-                                .fold(0, |s, c| s | 1 << c);
-                            if seeing == 0 {
+                            let targets: Vec<usize> =
+                                cells_in(SEEN[a1] & SEEN[b2] & !pattern_cells)
+                                    .filter(|&c| self.cands[c] & bit != 0)
+                                    .collect();
+                            if targets.is_empty() {
                                 continue;
                             }
-                            let targets: Vec<usize> = cells_in(seeing).collect();
                             let why = self.why(|| {
                                 format!(
                                     "In {}, {digit} is {} or {}; in {}, it is {} or {}. \
@@ -193,7 +193,7 @@ impl Grid {
                     let prim = |c: usize| if swap { col_of(c) } else { row_of(c) };
                     let (pbase, sbase) = if swap { (bc, br) } else { (br, bc) };
                     // The box's rows (columns when swapped) and columns
-                    // (rows) as masks over its nine spots.
+                    // (rows) as masks over its nine positions.
                     let row_mask = |i: usize| {
                         if swap {
                             0b001_001_001u16 << i

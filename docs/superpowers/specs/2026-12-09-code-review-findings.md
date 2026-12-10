@@ -104,8 +104,8 @@ to 60.6 µs/puzzle at Hard (-22%) and 140.2 to 104.7 at Master (-25%). P2
 and P7 took all-technique grading from 3.655 s to 3.07 s over 5,000
 puzzles (-16%). The two runs have different baselines; do not add them.
 
-The prototypes are kept as reference diffs, with instrumentation still in
-them, in `docs/superpowers/spikes/2026-12-09-review-prototypes/`.
+The prototypes were kept as reference diffs, with instrumentation still in
+them, in `docs/superpowers/spikes/2026-12-09-review-prototypes/` (removed in e2cda83; see 22b1257 for the diffs).
 
 ### Tried and rejected, so nobody repeats them
 

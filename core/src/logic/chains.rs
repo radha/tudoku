@@ -137,7 +137,8 @@ struct Graph<'a> {
     links: Option<Links>,
 }
 
-/// The strong and weak links of each node, by id.
+/// The strong and weak links of each node, by id: node n's links are
+/// `strong[strong_at[n]..strong_at[n + 1]]`, and the same for `weak`.
 struct Links {
     strong: Vec<Node>,
     strong_at: Vec<u32>,
