@@ -38,63 +38,95 @@ fn digit_of(n: Node) -> u8 {
     (n % N) as u8 + 1
 }
 
+/// What makes a strong link.
+#[derive(Clone, Copy, PartialEq)]
+enum Strong {
+    /// A house's only two spots for a digit.
+    Houses,
+    /// A cell's only two digits.
+    Cells,
+    /// Either.
+    Both,
+}
+
+/// What a chain may pass through besides single candidates.
+#[derive(Clone, Copy, PartialEq)]
+enum Extras {
+    None,
+    /// Nodes for a digit's two or three cells in one box and one row or
+    /// column, linked like single cells: Grouped X-Chain.
+    Groups,
+    /// Nodes for a digit in an almost locked set of two to four cells,
+    /// with a strong link between any two digits of one set: AIC with ALS.
+    Als,
+}
+
 /// Which links a kind of chain may use. Weak links between cells on one
 /// digit are always allowed.
 #[derive(Clone, Copy)]
 struct Rules {
+    strong: Strong,
+    extras: Extras,
+}
+
+impl Rules {
     /// Strong links between a house's only two spots for a digit.
-    conjugates: bool,
+    fn conjugates(self) -> bool {
+        self.strong != Strong::Cells
+    }
+
     /// Strong links between a cell's only two digits.
-    bivalue: bool,
+    fn bivalue(self) -> bool {
+        self.strong != Strong::Houses
+    }
+
     /// Weak links between two digits of one cell.
-    in_cell: bool,
+    fn in_cell(self) -> bool {
+        self.strong == Strong::Both
+    }
+
     /// Only the candidates of cells with two digits take part.
-    bivalue_only: bool,
-    /// Nodes for a digit's two or three cells in one box and one row or
-    /// column, linked like single cells: Grouped X-Chain.
-    groups: bool,
-    /// Nodes for a digit in an almost locked set of two to four cells,
-    /// with a strong link between any two digits of one set: AIC with ALS.
-    als: bool,
+    fn bivalue_only(self) -> bool {
+        self.strong == Strong::Cells
+    }
+
+    fn groups(self) -> bool {
+        self.extras == Extras::Groups
+    }
+
+    fn als(self) -> bool {
+        self.extras == Extras::Als
+    }
 }
 
 /// One digit: pairs in houses, and cells that see each other.
 const X_CHAIN: Rules = Rules {
-    conjugates: true,
-    bivalue: false,
-    in_cell: false,
-    bivalue_only: false,
-    groups: false,
-    als: false,
+    strong: Strong::Houses,
+    extras: Extras::None,
 };
 
 /// An X-Chain whose links may also join groups.
 const GROUPED_X_CHAIN: Rules = Rules {
-    groups: true,
+    extras: Extras::Groups,
     ..X_CHAIN
 };
 
 /// Cells with two digits: in on one, out on the other.
 const XY_CHAIN: Rules = Rules {
-    conjugates: false,
-    bivalue: true,
-    in_cell: false,
-    bivalue_only: true,
-    groups: false,
-    als: false,
+    strong: Strong::Cells,
+    extras: Extras::None,
 };
 
 const AIC: Rules = Rules {
-    conjugates: true,
-    bivalue: true,
-    in_cell: true,
-    bivalue_only: false,
-    groups: false,
-    als: false,
+    strong: Strong::Both,
+    extras: Extras::None,
 };
 
 /// An AIC that may pass through almost locked sets.
-const AIC_WITH_ALS: Rules = Rules { als: true, ..AIC };
+const AIC_WITH_ALS: Rules = Rules {
+    extras: Extras::Als,
+    ..AIC
+};
 
 /// A node beyond the candidates: `digit` in one of `cells`, true when one
 /// of them is the digit. Its id is `NODES` plus its index in `extras`.
@@ -174,7 +206,7 @@ impl<'a> Graph<'a> {
     fn new(grid: &'a Grid, rules: Rules) -> Graph<'a> {
         let cands: [u16; CELLS] = std::array::from_fn(|c| {
             let m = grid.cands[c];
-            if rules.bivalue_only && m.count_ones() != 2 {
+            if rules.bivalue_only() && m.count_ones() != 2 {
                 0
             } else {
                 m
@@ -202,10 +234,10 @@ impl<'a> Graph<'a> {
             als_links: Vec::new(),
             links: None,
         };
-        if rules.groups {
+        if rules.groups() {
             graph.add_groups();
         }
-        if rules.als {
+        if rules.als() {
             graph.add_als();
         }
         if !graph.extras.is_empty() || !graph.als_links.is_empty() {
@@ -279,13 +311,13 @@ impl<'a> Graph<'a> {
         let (cu, cv) = (self.cells(u), self.cells(v));
         let (du, dv) = (self.digit(u), self.digit(v));
         if du == dv {
-            self.rules.conjugates
+            self.rules.conjugates()
                 && cu & cv == 0
                 && HOUSE_CELLS
                     .iter()
                     .any(|&h| self.spots[usize::from(du)] & h == cu | cv)
         } else {
-            self.rules.bivalue
+            self.rules.bivalue()
                 && u < NODES
                 && v < NODES
                 && cu == cv
@@ -388,7 +420,7 @@ impl<'a> Graph<'a> {
                     self.strong(n, &mut out);
                     links.strong.extend_from_slice(&out);
                 }
-                if self.rules.conjugates {
+                if self.rules.conjugates() {
                     let conjugate = |h: usize, links: &mut Links| {
                         let rest = self.spots[du] & HOUSE_CELLS[h] & !cells;
                         if let Some(m) = self.node_for(rest, d, &by_digit)
@@ -475,7 +507,7 @@ impl<'a> Graph<'a> {
         if n < NODES {
             let (c, d) = (cell_of(n), digit_of(n));
             out.extend(cells_in(SEEN[c] & self.spots[usize::from(d)]).map(|p| node(p, d)));
-            if self.rules.in_cell {
+            if self.rules.in_cell() {
                 out.extend(
                     (1..=9u8)
                         .filter(|&e| e != d && self.cands[c] & (1 << e) != 0)
@@ -497,7 +529,7 @@ impl<'a> Graph<'a> {
             return;
         }
         let (c, d) = (cell_of(n), digit_of(n));
-        if self.rules.conjugates {
+        if self.rules.conjugates() {
             for h in [row_of(c), N + col_of(c), 2 * N + box_of_cell(c)] {
                 let spots = HOUSE_CELLS[h] & self.spots[usize::from(d)];
                 if spots.count_ones() == 2 {
@@ -506,13 +538,15 @@ impl<'a> Graph<'a> {
             }
         }
         let m = self.cands[c];
-        if self.rules.bivalue && m.count_ones() == 2 {
+        if self.rules.bivalue() && m.count_ones() == 2 {
             out.push(node(c, (m & !(1 << d)).trailing_zeros() as u8));
         }
     }
 
-    /// The shortest chain that removes something, trying every node as
-    /// its first end, candidates first. Ties go to the first found.
+    /// The first chain the search reaches that removes something, trying
+    /// every node as its first end, candidates first. A chain is only
+    /// taken if it is shorter than the best so far, so ties go to the
+    /// first found; for Grouped X-Chain it is not always the shortest.
     fn shortest(&self) -> Option<Found> {
         // A chain grows from its first end one link at a time. A state is
         // a node and whether the next link must be strong (0) or weak (1);
@@ -608,7 +642,7 @@ impl<'a> Graph<'a> {
         let repeats = (1..nodes.len()).any(|i| nodes[..i].contains(&nodes[i]));
         // A chain with groups is a Grouped X-Chain only if it uses one, and
         // never uses a cell twice.
-        if self.rules.groups {
+        if self.rules.groups() {
             let mut used: Cells = 0;
             for &n in &nodes {
                 if used & self.cells(n) != 0 {
@@ -622,7 +656,7 @@ impl<'a> Graph<'a> {
         }
         // An AIC with ALS must pass through a set: an ALS node, or the
         // strong link between two of a set's digits.
-        if self.rules.als
+        if self.rules.als()
             && nodes.iter().all(|&n| n < NODES)
             && self.inside(&nodes).iter().all(Option::is_none)
         {
@@ -817,7 +851,7 @@ impl Grid {
     fn chain_step(&self, technique: Technique, rules: Rules) -> Option<Step> {
         let graph = Graph::new(self, rules);
         let Found { nodes, removals } = graph.shortest()?;
-        let one_digit = matches!(technique, Technique::XChain | Technique::GroupedXChain);
+        let one_digit = !rules.bivalue();
         // A link meets a node of several cells at the one nearest the node
         // before it (the first node: nearest the second).
         let distance =
@@ -1508,14 +1542,12 @@ mod tests {
     fn aic_with_als_reads_weak_links_as_weak() {
         let grid = board(TWO_DIGIT_CELL_IN_A_SET);
         let graph = Graph::new(&grid, super::AIC_WITH_ALS);
-        if let Some(found) = graph.shortest() {
-            for (i, set) in graph.inside(&found.nodes).iter().enumerate() {
-                assert!(set.is_none() || i % 2 == 0, "weak link {i} read as a set");
-            }
+        let found = graph.shortest().expect("the board has a chain");
+        for (i, set) in graph.inside(&found.nodes).iter().enumerate() {
+            assert!(set.is_none() || i % 2 == 0, "weak link {i} read as a set");
         }
-        if let Some(step) = grid.aic_with_als() {
-            assert!(!step.why.contains("r8c4 is 2, so the set"), "{}", step.why);
-        }
+        let step = grid.aic_with_als().expect("the board has a chain");
+        assert!(!step.why.contains("r8c4 is 2, so the set"), "{}", step.why);
     }
 
     /// An AIC with ALS introduces exactly the sets its chain uses, each
