@@ -19,9 +19,13 @@ pub enum Library {
 /// `Technique::ALL` runs level by level, so a column is one stretch of it.
 pub fn column(level: Difficulty) -> &'static [Technique] {
     let all = Technique::ALL;
-    let start = all.partition_point(|&t| level_of(t).index() < level.index());
-    let end = all.partition_point(|&t| level_of(t).index() <= level.index());
-    &all[start..end]
+    let end = all.partition_point(|&t| level_of(t) <= level);
+    &all[column_start(level)..end]
+}
+
+/// The index in `Technique::ALL` of `level`'s first technique.
+fn column_start(level: Difficulty) -> usize {
+    Technique::ALL.partition_point(|&t| level_of(t) < level)
 }
 
 /// Where the map's arrows go from `at`: `dr` rows within its column, or
@@ -29,7 +33,7 @@ pub fn column(level: Difficulty) -> &'static [Technique] {
 /// taking its last technique where it's shorter. Nothing wraps.
 pub fn map_move(at: Technique, dr: i8, dc: i8) -> Technique {
     let level = level_of(at);
-    let row = column(level).iter().position(|&t| t == at).unwrap_or(0);
+    let row = at as usize - column_start(level);
     let col = step(level.index(), dc, Difficulty::ALL.len());
     let techniques = column(Difficulty::ALL[col]);
     let row = if col == level.index() {
@@ -49,7 +53,7 @@ pub fn turn(at: Technique, delta: i8) -> Technique {
 
 /// `at`'s place in the whole list, counting from 1.
 pub fn place(at: Technique) -> usize {
-    Technique::ALL.iter().position(|&t| t == at).unwrap_or(0) + 1
+    at as usize + 1
 }
 
 /// `i` moved by `delta`, kept within `0..len`.
