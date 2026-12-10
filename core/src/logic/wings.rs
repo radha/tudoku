@@ -2,8 +2,8 @@
 //! digit.
 
 use super::{
-    Grid, Link, LinkKind, Pattern, Role, Step, Technique, bits, cell_list, digit_choice,
-    digit_list, rc, sees,
+    Grid, Link, LinkKind, Pattern, Role, SEEN, Step, Technique, bits, cell_list, cells_in,
+    digit_choice, digit_list, rc, sees,
 };
 use crate::sudoku::{CELLS, HOUSES, peers};
 
@@ -250,22 +250,26 @@ impl Grid {
                     .all(|q| sees(cells[p], cells[q]))
             })
         };
-        for z in bits(union) {
+        // The digits whose cells don't all see each other. Every other
+        // digit must be locked, so z is the only loose digit if there is
+        // one, and with two there is no z at all.
+        let loose = bits(union)
+            .filter(|&d| !locked(holders(d)))
+            .fold(0u16, |m, d| m | 1 << d);
+        if loose.count_ones() > 1 {
+            return None;
+        }
+        for z in bits(if loose == 0 { union } else { loose }) {
             let zheld = holders(z);
-            if zheld.count_ones() < 2 || !bits(union & !(1 << z)).all(|d| locked(holders(d))) {
+            if zheld.count_ones() < 2 {
                 continue;
             }
-            let zcells: Vec<usize> = (0..4)
-                .filter(|&k| zheld >> k & 1 != 0)
-                .map(|k| cells[k])
-                .collect();
             let zbit = 1 << z;
-            let targets: Vec<usize> = peers(zcells[0])
-                .filter(|&t| {
-                    self.cands[t] & zbit != 0
-                        && !cells.contains(&t)
-                        && zcells.iter().all(|&q| sees(t, q))
-                })
+            let seen = (0..4)
+                .filter(|&k| zheld >> k & 1 != 0)
+                .fold(!0, |m, k| m & SEEN[cells[k]]);
+            let targets: Vec<usize> = cells_in(seen)
+                .filter(|&t| self.cands[t] & zbit != 0 && !cells.contains(&t))
                 .collect();
             if targets.is_empty() {
                 continue;
