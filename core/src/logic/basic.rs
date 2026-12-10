@@ -59,12 +59,19 @@ impl Grid {
     /// A digit with one spot left in a house goes there.
     pub(super) fn hidden_single(&self) -> Option<Step> {
         for (h, house) in HOUSES.iter().enumerate() {
-            for digit in 1..=9u8 {
-                let pos = self.positions(house, 1 << digit);
-                if pos.count_ones() != 1 {
-                    continue;
-                }
-                let cell = usize::from(house[pos.trailing_zeros() as usize]);
+            let (mut once, mut twice) = (0u16, 0u16);
+            for &c in house {
+                let m = self.cands[usize::from(c)];
+                twice |= once & m;
+                once |= m;
+            }
+            let hidden = once & !twice;
+            if hidden != 0 {
+                let digit = hidden.trailing_zeros() as u8;
+                let cell = house
+                    .iter()
+                    .map(|&c| usize::from(c))
+                    .find(|&c| self.cands[c] & 1 << digit != 0)?;
                 let others = house
                     .iter()
                     .map(|&c| usize::from(c))
