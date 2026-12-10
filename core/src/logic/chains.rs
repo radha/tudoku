@@ -827,22 +827,10 @@ impl Grid {
         }
         // The set each link inside an almost locked set passes through.
         let through = graph.inside(&nodes);
-        // The sets the chain's ALS digits come from, each named once.
-        let mut named: Vec<usize> = Vec::new();
-        for &n in nodes.iter().filter(|&&n| n >= NODES) {
-            if let Some(set) = graph.extras[n - NODES].als
-                && !named.contains(&set)
-            {
-                named.push(set);
-            }
-        }
+        let named = named_sets(&graph, &nodes, &through);
         let mut cells = Vec::new();
         if !one_digit {
-            let in_sets = through
-                .iter()
-                .flatten()
-                .chain(&named)
-                .flat_map(|&s| graph.sets[s].cells.iter());
+            let in_sets = named.iter().flat_map(|&s| graph.sets[s].cells.iter());
             for c in views.iter().flat_map(|v| v.cells.iter()).chain(in_sets) {
                 if !cells.contains(c) {
                     cells.push(*c);
@@ -873,6 +861,32 @@ impl Grid {
         });
         self.eliminating(technique, removals, pattern, why)
     }
+}
+
+/// The sets a chain's explanation introduces, each once: the set every
+/// link inside an almost locked set passes through, and, for a set node
+/// reached only by row, column or box links, the set it was built from.
+/// A node two sets share keeps only the first in `Extra.als`; on a link
+/// inside the other, the other covers it. The sets come in the order the
+/// chain reaches them.
+fn named_sets(graph: &Graph, nodes: &[Node], through: &[Option<usize>]) -> Vec<usize> {
+    let mut named = Vec::new();
+    for (j, &n) in nodes.iter().enumerate() {
+        // Node j's links: j - 1 before it, j after it.
+        let before = j.checked_sub(1).and_then(|i| through[i]);
+        let after = through.get(j).copied().flatten();
+        let built_from = if n >= NODES && before.is_none() && after.is_none() {
+            graph.extras[n - NODES].als
+        } else {
+            None
+        };
+        for set in [built_from, after].into_iter().flatten() {
+            if !named.contains(&set) {
+                named.push(set);
+            }
+        }
+    }
+    named
 }
 
 /// A node being the digit, or not: "r1c6 is", "r1c5 or r1c6 is",
@@ -971,7 +985,7 @@ fn conclusion(first: &View, last: &View, removals: &[(usize, u16)]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Graph, MAX_LINKS};
+    use super::{Graph, MAX_LINKS, NODES};
     use crate::logic::testing::{dealt_states, removals, staged};
     use crate::logic::{LinkKind, Role, Step, Technique};
     use crate::sudoku::idx;
@@ -1458,6 +1472,118 @@ mod tests {
         if let Some(step) = grid.aic_with_als() {
             assert!(!step.why.contains("r8c4 is 2, so the set"), "{}", step.why);
         }
+    }
+
+    /// An AIC with ALS introduces exactly the sets its chain uses, each
+    /// once, in the order the chain reaches them. A chain uses the set each
+    /// link inside an almost locked set passes through, as `inside` reads
+    /// it; and, for a set node none of whose links is inside a set, the set
+    /// it was built from. A set node two sets share keeps only the first in
+    /// `Extra.als`, so when its link runs through the other, that first set
+    /// is named only if another link or node earns it. Checked at every
+    /// state from X-Chain on, over seed 5's first 40 dealt puzzles.
+    #[test]
+    fn aic_with_als_names_only_sets_its_links_use() {
+        use rand::SeedableRng;
+        use rand::rngs::StdRng;
+        let mut rng = StdRng::seed_from_u64(5);
+        let mut b4_states = 0;
+        for _ in 0..40 {
+            let solution = crate::sudoku::full_solution(&mut rng);
+            let puzzle = crate::sudoku::dig(&solution, crate::sudoku::CELLS, &mut rng);
+            let mut grid = crate::logic::Grid::new(&puzzle);
+            while let Some(step) = grid.next_step() {
+                if step.technique >= Technique::XChain && check_named_sets(&grid) {
+                    b4_states += 1;
+                }
+                grid.apply(&step);
+            }
+        }
+        assert!(
+            b4_states > 0,
+            "no chain ran a set node through a set it wasn't built from"
+        );
+    }
+
+    /// Asserts that the AIC with ALS on `grid`, if any, introduces just the
+    /// sets its chain uses and lights their cells. Returns whether the old
+    /// naming would have named a set the chain doesn't use: the chain runs
+    /// a set node through a set it wasn't built from, and earns that first
+    /// set nowhere else, where naming `Extra.als` would be wrong.
+    fn check_named_sets(grid: &crate::logic::Grid) -> bool {
+        let graph = Graph::new(grid, super::AIC_WITH_ALS);
+        let Some(found) = graph.shortest() else {
+            return false;
+        };
+        let nodes = &found.nodes;
+        let through = graph.inside(nodes);
+        // Each set the chain uses, with where along the chain it comes:
+        // node j at 2j, link i at 2i + 1.
+        let mut earned: Vec<(usize, usize)> = through
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.map(|s| (2 * i + 1, s)))
+            .collect();
+        let mut not_its_link = Vec::new();
+        for (j, &n) in nodes.iter().enumerate().filter(|&(_, &n)| n >= NODES) {
+            let sides = [j.checked_sub(1), (j < through.len()).then_some(j)];
+            let inside: Vec<usize> = sides.iter().flatten().filter_map(|&i| through[i]).collect();
+            match graph.extras[n - NODES].als {
+                Some(set) if inside.is_empty() => earned.push((2 * j, set)),
+                Some(set) if !inside.contains(&set) => not_its_link.push(set),
+                _ => {}
+            }
+        }
+        let mut want: Vec<usize> = earned.iter().map(|&(_, s)| s).collect();
+        want.sort_unstable();
+        want.dedup();
+        let describe = |sets: &[usize]| -> Vec<String> {
+            sets.iter().map(|&s| graph.sets[s].describe()).collect()
+        };
+        let named = super::named_sets(&graph, nodes, &through);
+        let mut got = named.clone();
+        got.sort_unstable();
+        assert_eq!(
+            describe(&got),
+            describe(&want),
+            "not the sets used, once each"
+        );
+        let first = |s: usize| earned.iter().filter(|e| e.1 == s).map(|e| e.0).min();
+        assert!(
+            named.windows(2).all(|w| first(w[0]) < first(w[1])),
+            "out of chain order: {:?}",
+            describe(&named)
+        );
+        // The step introduces just those sets, and lights their cells and
+        // the chain's.
+        let shown = grid.aic_with_als().unwrap();
+        let intro: String = describe(&named)
+            .iter()
+            .map(|s| format!("{s} is an ALS. "))
+            .collect();
+        assert!(
+            shown
+                .why
+                .strip_prefix(&intro)
+                .is_some_and(|walk| walk.starts_with("If ")),
+            "{}",
+            shown.why
+        );
+        let mut cells: Vec<usize> = nodes
+            .iter()
+            .flat_map(|&n| super::cells_in(graph.cells(n)))
+            .chain(
+                named
+                    .iter()
+                    .flat_map(|&s| graph.sets[s].cells.iter().copied()),
+            )
+            .collect();
+        cells.sort_unstable();
+        cells.dedup();
+        let mut lit = shown.pattern.cells.clone();
+        lit.sort_unstable();
+        assert_eq!(lit, cells, "{}", shown.why);
+        not_its_link.iter().any(|s| !want.contains(s))
     }
 
     #[test]
