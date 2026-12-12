@@ -12,8 +12,8 @@ use ratatui::{
 
 use super::tutor::{heading, stage_line};
 use super::{
-    ACCENT, BRIGHT, GREEN, Hit, INK, LINE, MUTED, SEL_BG, badge, board_origin, draw_explain,
-    layout_top, popup, push_hit,
+    ACCENT, BRIGHT, GREEN, Hit, INK, LINE, MUTED, SEL_BG, badge, draw_explain, layout_top,
+    lesson_pane, origin_of, popup, push_hit,
 };
 use crate::app::Action;
 use crate::deal::{Difficulty, level_of};
@@ -85,7 +85,7 @@ fn badges(rest: Span<'static>) -> Line<'static> {
 fn draw_map(frame: &mut Frame, area: Rect, at: Technique, covered: bool, hits: &mut Vec<Hit>) {
     // The header sits where the lesson screen's does, so it stays put
     // going between the two.
-    let (ox, _) = board_origin(area);
+    let (ox, _) = origin_of(lesson_pane(area));
     let rest = Span::styled(
         "  every strategy the tutor knows, easiest first",
         Style::default().fg(MUTED).add_modifier(Modifier::ITALIC),

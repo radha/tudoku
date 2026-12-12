@@ -25,7 +25,10 @@ use crate::logic::Technique;
 use crate::store::{Stats, Store};
 use crate::sudoku::{col_of, row_of};
 use crate::tutor::{self, Advice, NoteMode, rules};
-use crate::ui::{self, tutor::StepsView};
+use crate::ui::{
+    self,
+    tutor::{ShowMeView, StepsView},
+};
 
 /// How often a running game is saved even without edits. Edits, quitting
 /// and signals already save at once; this only keeps the clock and selection
@@ -229,6 +232,9 @@ pub struct App {
     focused: bool,
     /// Whether the screen is big enough to show the game.
     fits: bool,
+    /// How wide the screen is, which sets how wide the tutor's pane and
+    /// a lesson's are, and so how their text wraps and scrolls.
+    width: u16,
     /// Saving has failed and the player has been told.
     storage_failing: bool,
 }
@@ -324,6 +330,7 @@ impl App {
             last_saved: Instant::now(),
             focused: true,
             fits: true,
+            width: ui::MIN_W,
             storage_failing: false,
         };
         if app.resume.is_none() {
@@ -560,9 +567,25 @@ impl App {
     }
 
     /// The lesson beside the example on screen, as its pane lays it out.
-    fn steps_view(&self) -> Option<&'static StepsView> {
+    fn steps_view(&self) -> Option<StepsView> {
+        let width = ui::tutor::text_w(ui::lesson_pane_w(self.width));
         self.lesson_shown()
-            .and_then(|(t, _)| ui::tutor::steps_view(t, self.library.is_some()))
+            .and_then(|(t, _)| ui::tutor::steps_view(t, self.library.is_some(), width))
+    }
+
+    /// The step the tutor shows, as its pane lays it out.
+    fn show_me_view(&self) -> Option<ShowMeView> {
+        let width = ui::tutor::text_w(ui::tutor_pane_w(self.width));
+        ui::tutor::show_me_view(self.tutor.as_ref()?, width)
+    }
+
+    /// The furthest the lesson's steps, or the step the tutor shows,
+    /// scroll; 0 when nothing does.
+    fn scroll_max(&self) -> usize {
+        self.steps_view()
+            .map(|v| v.scroll_max())
+            .or_else(|| self.show_me_view().map(|v| v.scroll_max()))
+            .unwrap_or(0)
     }
 
     /// PgUp, PgDn, Home, End and the wheel: scroll the lesson's steps, or
@@ -581,7 +604,7 @@ impl App {
         };
         if let Some(view) = self.steps_view() {
             self.lesson_scroll = to(view.scroll_max(), &|n| view.page(at, n));
-        } else if let Some(view) = self.tutor.as_ref().and_then(ui::tutor::show_me_view) {
+        } else if let Some(view) = self.show_me_view() {
             self.lesson_scroll = to(view.scroll_max(), &|n| {
                 at.saturating_add_signed(isize::from(n) * view.window as isize)
                     .min(view.scroll_max())
@@ -811,6 +834,15 @@ impl App {
             Some(Overlay::Paused) => g.set_paused(false),
             Some(Overlay::Won) => g.say("w shows the result again"),
             _ => {}
+        }
+    }
+
+    /// How wide the screen is. Text that wraps wider scrolls less: the
+    /// scroll comes back to the new end if it was past it.
+    pub fn set_width(&mut self, width: u16) {
+        if width != self.width {
+            self.width = width;
+            self.lesson_scroll = self.lesson_scroll.min(self.scroll_max());
         }
     }
 

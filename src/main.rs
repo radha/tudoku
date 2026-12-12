@@ -337,6 +337,7 @@ fn event_loop(
             term.draw(|f| {
                 // One size query per frame: the one `draw` already made.
                 app.set_fits(ui::fits(f.area()));
+                app.set_width(f.area().width);
                 ui::Drawn { hits, wheel } = ui::render(f, app);
             })?;
             shown = Shown::of(app);

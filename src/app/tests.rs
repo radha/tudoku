@@ -32,8 +32,13 @@ fn click(app: &mut App, x: u16, y: u16) {
     }
 }
 
+/// How wide `render` draws: a little roomier than the minimum.
+const RENDER_W: u16 = 110;
+
+/// `app` drawn `RENDER_W` x 44. A test that scrolls a lesson or a step
+/// tells the app that width first, as the event loop would.
 fn render(app: &App) -> (String, ui::Drawn) {
-    render_at(app, 110, 44)
+    render_at(app, RENDER_W, 44)
 }
 
 /// `app` drawn `w` x `h`: the screen's text, and what `render` returned.
@@ -1576,16 +1581,16 @@ fn a_before_show_me_says_why_nothing_happened() {
     assert!(app.tutor.is_some(), "still open");
 }
 
-/// `t`'s steps, numbered and wrapped as the lesson pane shows them.
+/// `t`'s steps, numbered and wrapped as the lesson pane shows them on
+/// the screen `render` draws.
 fn lesson_lines(t: Technique) -> Vec<Vec<String>> {
     let steps = crate::tutor::lessons::lesson(t).steps();
     let numbered = steps
         .iter()
         .enumerate()
         .map(|(k, s)| format!("{} {s}", k + 1));
-    numbered
-        .map(|s| ui::tutor::wrap(&s, ui::tutor::TEXT_W))
-        .collect()
+    let width = ui::tutor::text_w(ui::lesson_pane_w(RENDER_W));
+    numbered.map(|s| ui::tutor::wrap(&s, width)).collect()
 }
 
 /// The technique whose lesson runs longest, well past the pane.
@@ -1628,6 +1633,7 @@ fn page_keys_home_and_end_scroll_a_long_lesson() {
     let first = &lines[0][0];
     let last = lines.last().unwrap().last().unwrap();
     for mut app in [reading(t), explaining_lesson(t)] {
+        app.set_width(RENDER_W);
         assert_eq!(app.lesson_scroll, 0);
         assert!(render(&app).0.contains(first.as_str()), "{first}");
         key(&mut app, KeyCode::PageDown);
@@ -1651,6 +1657,22 @@ fn page_keys_home_and_end_scroll_a_long_lesson() {
         assert_eq!(app.lesson_scroll, 0, "nothing before the top");
         assert!(render(&app).0.contains(first.as_str()), "{first}");
     }
+}
+
+#[test]
+fn a_wider_screen_brings_a_scrolled_lesson_back_to_its_new_end() {
+    // Wider, the steps wrap to fewer rows and end sooner: a lesson
+    // scrolled to its end stays at its end, not past it.
+    let mut app = reading(longest_lesson());
+    key(&mut app, KeyCode::End);
+    let narrow_end = app.lesson_scroll;
+    app.set_width(200);
+    let wide_end = app.steps_view().unwrap().scroll_max();
+    assert!(wide_end < narrow_end);
+    assert_eq!(app.lesson_scroll, wide_end);
+    // Narrower again, the place is kept.
+    app.set_width(ui::MIN_W);
+    assert_eq!(app.lesson_scroll, wide_end);
 }
 
 #[test]
@@ -1782,7 +1804,8 @@ fn the_wheel_over_the_lesson_scrolls_it() {
 #[test]
 fn page_keys_scroll_show_me_no_further_than_it_goes() {
     let mut app = long_step_app(NoteMode::Full);
-    let view = ui::tutor::show_me_view(tutor_of(&app)).unwrap();
+    app.set_width(RENDER_W);
+    let view = app.show_me_view().unwrap();
     let end = view.scroll_max();
     assert!(end > 0, "a step too long for the pane");
     key(&mut app, KeyCode::PageDown);
@@ -1831,7 +1854,7 @@ fn page_keys_scroll_show_me_no_further_than_it_goes() {
     // A step that shows whole has nothing to scroll.
     let mut app = app_with_game(Difficulty::Easy);
     show_me(&mut app);
-    let view = ui::tutor::show_me_view(tutor_of(&app)).unwrap();
+    let view = app.show_me_view().unwrap();
     assert_eq!(view.scroll_max(), 0);
     key(&mut app, KeyCode::PageDown);
     assert_eq!(app.lesson_scroll, 0);

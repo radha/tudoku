@@ -99,6 +99,10 @@ const PANEL_W: u16 = if DIGIT_GRID_W > BTN_GRID_W {
 const PANEL_H: u16 = DIGIT_GRID_H + PANEL_GROUP_GAP + BTN_GRID_H; // 23
 const PANEL_GAP: u16 = 3;
 const BLOCK_W: u16 = BOARD_W + PANEL_GAP + PANEL_W; // 101
+/// The widest the tutor's pane and a lesson's grow on a wide screen: a
+/// line of 64 columns of text, about as long as reads easily. The number
+/// pad's width is the narrowest, on the smallest screen.
+const PANE_MAX_W: u16 = 68;
 
 pub const MIN_W: u16 = BLOCK_W + 2; // 103: room for the row labels
 pub const MIN_H: u16 = 2 + BOARD_H; // 39: header (2 lines) + board
@@ -156,13 +160,61 @@ fn centered_rect(area: Rect, w: u16, h: u16) -> Rect {
     )
 }
 
-/// Top-left of the board for a screen `area`: the board and side panel
-/// are centered together, under the header and divider.
+/// Top-left of your board on a screen `area`, which the tutor's pane
+/// leaves where it is: the board and the number pad's panel are centered
+/// together, under the header and divider. A worked example's board sits
+/// beside its lesson instead.
+#[cfg(test)]
 fn board_origin(area: Rect) -> (u16, u16) {
-    (
-        area.x + area.width.saturating_sub(BLOCK_W) / 2,
-        layout_top(area) + header_h(area),
-    )
+    origin_of(side_panel(area, PANEL_W))
+}
+
+/// The side panel, `w` wide, beside the board: the two centered together
+/// on `area`, under the header and divider.
+fn side_panel(area: Rect, w: u16) -> Rect {
+    let block = BOARD_W + PANEL_GAP + w;
+    let ox = area.x + area.width.saturating_sub(block) / 2;
+    let oy = layout_top(area) + header_h(area);
+    Rect::new(ox + BOARD_W + PANEL_GAP, oy, w, BOARD_H)
+}
+
+/// Top-left of the board beside `panel`.
+fn origin_of(panel: Rect) -> (u16, u16) {
+    (panel.x - PANEL_GAP - BOARD_W, panel.y)
+}
+
+/// How wide a lesson's pane is beside its worked example, on a screen
+/// `width` wide: all the screen spares, up to `PANE_MAX_W`. The example
+/// and the lesson are centered together, so a wider lesson moves the
+/// example over: it is a screen of its own, not your board.
+pub(crate) fn lesson_pane_w(width: u16) -> u16 {
+    width
+        .saturating_sub(MIN_W - PANEL_W)
+        .clamp(PANEL_W, PANE_MAX_W)
+}
+
+/// How wide the tutor's pane is over your game, on a screen `width`
+/// wide: your board stays where it is, and the pane reaches into the room
+/// to the right of the number pad, leaving the column `MIN_W` leaves
+/// there, up to `PANE_MAX_W`.
+pub(crate) fn tutor_pane_w(width: u16) -> u16 {
+    let panel = side_panel(Rect::new(0, 0, width, MIN_H), PANEL_W);
+    width.saturating_sub(panel.x + 1).clamp(PANEL_W, PANE_MAX_W)
+}
+
+/// Where a lesson sits beside a worked example: the whole side panel.
+fn lesson_pane(area: Rect) -> Rect {
+    side_panel(area, lesson_pane_w(area.width))
+}
+
+/// The side panel while the tutor is open over your game: where the
+/// number pad and the buttons are, but as wide as the tutor's pane. The
+/// wheel scrolls a Show me step from all of it.
+fn tutor_panel(area: Rect) -> Rect {
+    Rect {
+        width: tutor_pane_w(area.width),
+        ..side_panel(area, PANEL_W)
+    }
 }
 
 /// Rows above the board: the two header lines, plus a divider carrying the
@@ -299,13 +351,16 @@ fn push_cell_hits(hits: &mut Vec<Hit>, ox: u16, oy: u16) {
 pub(super) const WIDE_DIGITS: [&str; 10] =
     ["０", "１", "２", "３", "４", "５", "６", "７", "８", "９"];
 
-/// A rule the width of the board and panel, and the progress bar, sliced
-/// for its two halves: constants, so drawing them allocates nothing. Each
-/// glyph is three bytes.
-const RULE: &str = "─────────────────────────────────────────────────────────────────────────────────────────────────────";
+/// A rule the width of the board and the widest panel, sliced to the
+/// panel drawn, and the progress bar, sliced for its two halves:
+/// constants, so drawing them allocates nothing. Each glyph is three
+/// bytes.
+const RULE: &str = "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────";
 const BAR: &str = "██████████████";
 const BAR_W: usize = 14;
-const _: () = assert!(RULE.len() == 3 * BLOCK_W as usize && BAR.len() == 3 * BAR_W);
+const _: () = assert!(
+    RULE.len() == 3 * (BOARD_W + PANEL_GAP + PANE_MAX_W) as usize && BAR.len() == 3 * BAR_W
+);
 // Terminal glyphs run ~2x taller than wide, so the grid pitch (a cell and
 // its line) is ~2x as wide as tall: square on ~2:1 fonts, give or take
 // 15% for fonts whose glyph aspect strays from that.
@@ -1138,7 +1193,16 @@ fn draw_game(
     game: &Game,
     hits: &mut Vec<Hit>,
 ) -> Option<Rect> {
-    let (ox, oy) = board_origin(area);
+    // The side panel: the number pad and the buttons; the tutor's pane
+    // under the pad, reaching into the room right of it; or, explaining,
+    // the lesson beside its example, which keeps its place while paused,
+    // as a bare frame, so nothing jumps about.
+    let panel = match &app.tutor {
+        Some(t) if matches!(t.stage, TutorStage::Explain { .. }) => lesson_pane(area),
+        Some(_) => tutor_panel(area),
+        None => side_panel(area, PANEL_W),
+    };
+    let (ox, oy) = origin_of(panel);
 
     // What the tutor puts in place of your board: its worked example, or
     // your board narrowed to its step. Pausing hides both, like the board.
@@ -1161,7 +1225,7 @@ fn draw_game(
 
     let width = area.right() - ox;
     let header = header_lines(game, app.stats.level(game.difficulty).best(), width);
-    draw_header(frame, area, header);
+    draw_header(frame, area, panel, header);
 
     let labels_y = if header_h(area) > 2 { oy - 1 } else { oy };
     if let Some(step) = focus {
@@ -1180,13 +1244,12 @@ fn draw_game(
     }
     push_cell_hits(hits, ox, oy);
 
-    let panel_x = ox + BOARD_W + PANEL_GAP;
+    let panel_x = panel.x;
     let wheel = match &app.tutor {
         // Explaining, the tutor takes the whole side panel (drawn above,
-        // beside its example). It keeps it while paused, as a bare frame,
-        // so nothing jumps about.
+        // beside its example), and keeps it while paused.
         Some(t) if matches!(t.stage, TutorStage::Explain { .. }) => {
-            tutor::draw_pane_frame(frame, Rect::new(panel_x, oy, PANEL_W, BOARD_H));
+            tutor::draw_pane_frame(frame, panel);
             None
         }
         // Otherwise it takes the buttons' place, and the number pad moves
@@ -1194,7 +1257,7 @@ fn draw_game(
         Some(t) => {
             draw_numpad(frame, game, panel_x, oy, hits);
             let pane_y = oy + DIGIT_GRID_H + PANEL_GROUP_GAP;
-            let pane = Rect::new(panel_x, pane_y, PANEL_W, oy + BOARD_H - pane_y);
+            let pane = Rect::new(panel_x, pane_y, panel.width, panel.bottom() - pane_y);
             // A step that scrolls does so under the wheel anywhere on the
             // side panel, the number pad included, as a lesson does.
             if game.paused {
@@ -1202,7 +1265,7 @@ fn draw_game(
                 None
             } else {
                 let scrolls = tutor::draw_pane(frame, pane, t, app.lesson_scroll, hits);
-                scrolls.then(|| lesson_pane(area))
+                scrolls.then_some(panel)
             }
         }
         None => {
@@ -1217,6 +1280,7 @@ fn draw_game(
     draw_footer(
         frame,
         area,
+        panel,
         &[
             ("arrows/hjkl", "move"),
             ("1-9", "fill"),
@@ -1233,24 +1297,31 @@ fn draw_game(
     wheel
 }
 
-/// The two header lines over the board, and the divider under them when
-/// the terminal has a row to spare.
-fn draw_header(frame: &mut Frame, area: Rect, (top, bottom): (Line<'static>, Line<'static>)) {
-    let (ox, _) = board_origin(area);
+/// The two header lines over the board beside `panel`, and the divider
+/// under them, as wide as the two, when the terminal has a row to spare.
+fn draw_header(
+    frame: &mut Frame,
+    area: Rect,
+    panel: Rect,
+    (top, bottom): (Line<'static>, Line<'static>),
+) {
+    let (ox, _) = origin_of(panel);
     let top_y = layout_top(area);
     let header = Rect::new(ox, top_y, area.right() - ox, 2);
     frame.render_widget(Paragraph::new(vec![top, bottom]), header);
     if header_h(area) > 2 {
+        let w = panel.right() - ox;
         frame.render_widget(
-            Paragraph::new(RULE).style(Style::default().fg(GRID_THIN)),
-            Rect::new(ox, top_y + 2, BLOCK_W, 1),
+            Paragraph::new(&RULE[..3 * usize::from(w)]).style(Style::default().fg(GRID_THIN)),
+            Rect::new(ox, top_y + 2, w, 1),
         );
     }
 }
 
-/// Key hints, directly under the board, if there's a row for them.
-fn draw_footer(frame: &mut Frame, area: Rect, keys: &[(&str, &str)]) {
-    let (ox, oy) = board_origin(area);
+/// Key hints, directly under the board beside `panel`, if there's a row
+/// for them.
+fn draw_footer(frame: &mut Frame, area: Rect, panel: Rect, keys: &[(&str, &str)]) {
+    let (ox, oy) = origin_of(panel);
     let footer_y = oy + BOARD_H;
     if footer_y >= area.bottom() {
         return;
@@ -1273,13 +1344,6 @@ fn draw_footer(frame: &mut Frame, area: Rect, keys: &[(&str, &str)]) {
     );
 }
 
-/// Where the lesson sits beside a worked example: the whole side panel.
-/// The wheel scrolls a Show me step from all of it too.
-fn lesson_pane(area: Rect) -> Rect {
-    let (ox, oy) = board_origin(area);
-    Rect::new(ox + BOARD_W + PANEL_GAP, oy, PANEL_W, BOARD_H)
-}
-
 /// The tutor's explain screen, or a `library` lesson: `header`, the worked
 /// example at `stage` in place of a board, the lesson beside it, its steps
 /// scrolled `scroll` rows, with the tutor's or the library's keys and the
@@ -1295,14 +1359,15 @@ fn draw_explain(
     hits: &mut Vec<Hit>,
 ) -> Option<Rect> {
     let t = example.step.technique;
-    let steps = tutor::steps_view(t, library)?;
+    let pane = lesson_pane(area);
+    let steps = tutor::steps_view(t, library, tutor::text_w(pane.width))?;
     let keys: &[tutor::Key] = if library {
         &tutor::LIBRARY_KEYS
     } else {
         &tutor::EXPLAIN_KEYS
     };
-    let (ox, oy) = board_origin(area);
-    draw_header(frame, area, header);
+    let (ox, oy) = origin_of(pane);
+    draw_header(frame, area, pane, header);
     // A sample board: nothing on it is selected or can be clicked, since
     // it isn't your game.
     let labels_y = if header_h(area) > 2 { oy - 1 } else { oy };
@@ -1316,10 +1381,9 @@ fn draw_explain(
     };
     tutor::draw_focus_board(frame, ox, oy, labels_y, &view);
     let keys = tutor::lesson_keys(keys, steps.scrolls());
-    let pane = lesson_pane(area);
-    tutor::draw_lesson(frame, pane, t, steps, (stage, scroll), &keys, hits);
+    tutor::draw_lesson(frame, pane, t, &steps, (stage, scroll), &keys, hits);
     let pairs: Vec<(&str, &str)> = keys.iter().map(|k| (k.key, k.what)).collect();
-    draw_footer(frame, area, &pairs);
+    draw_footer(frame, area, pane, &pairs);
     steps.scrolls().then_some(pane)
 }
 
@@ -1685,7 +1749,8 @@ mod tests {
         // a screen too small to draw it, under a popup or while paused.
         for (t, scrolls) in [(Technique::BugPlusN, true), (Technique::NakedPair, false)] {
             for library in [false, true] {
-                let view = tutor::steps_view(t, library).unwrap();
+                let width = tutor::text_w(lesson_pane(area).width);
+                let view = tutor::steps_view(t, library, width).unwrap();
                 assert_eq!(view.scrolls(), scrolls, "{t:?} in the library: {library}");
                 let lesson = || {
                     if library {
@@ -1708,7 +1773,7 @@ mod tests {
         // the side panel: the number pad over the pane too.
         let long = tutor::tests::long_step_app(NoteMode::Full);
         let drawn = render_on(&long, W, 50).1;
-        assert_eq!(drawn.wheel, Some(lesson_pane(area)));
+        assert_eq!(drawn.wheel, Some(tutor_panel(area)));
         let pad: Vec<&Hit> = drawn
             .hits
             .iter()
@@ -1716,7 +1781,7 @@ mod tests {
             .collect();
         assert_eq!(pad.len(), 9, "the number pad");
         for key in pad {
-            let inside = lesson_pane(area).intersection(key.rect) == key.rect;
+            let inside = tutor_panel(area).intersection(key.rect) == key.rect;
             assert!(inside, "{:?} is outside the wheel's pane", key.action);
         }
         let mut long = helped(long);
@@ -2228,6 +2293,34 @@ mod tests {
     }
 
     #[test]
+    fn the_tutor_and_lessons_take_the_room_a_wider_screen_has() {
+        // The smallest screen keeps the number pad's width: the baseline.
+        assert_eq!(lesson_pane_w(MIN_W), PANEL_W);
+        assert_eq!(tutor_pane_w(MIN_W), PANEL_W);
+        let mut last = (PANEL_W, PANEL_W);
+        for w in MIN_W..=240 {
+            let area = Rect::new(0, 0, w, 50);
+            let (lesson, tutor) = (lesson_pane(area), tutor_panel(area));
+            for pane in [lesson, tutor] {
+                let widths = PANEL_W..=PANE_MAX_W;
+                assert!(widths.contains(&pane.width), "{w}: {pane:?}");
+                assert!(pane.right() < w, "{w}: a column spare on the right");
+            }
+            // A wider screen never narrows either.
+            assert!(lesson.width >= last.0 && tutor.width >= last.1, "{w}");
+            last = (lesson.width, tutor.width);
+            // A lesson and its example are centred together, the row
+            // labels still on screen.
+            let (ox, _) = origin_of(lesson);
+            assert!(ox >= 1, "{w}");
+            assert!((w - lesson.right()).abs_diff(ox) <= 1, "{w}: centred");
+            // Over your game, the board stays where it is.
+            assert_eq!(origin_of(tutor), board_origin(area), "{w}");
+        }
+        assert_eq!(last, (PANE_MAX_W, PANE_MAX_W), "the widest reach the cap");
+    }
+
+    #[test]
     fn frames_are_unchanged() {
         // Every drawn cell (symbol, colours, modifiers) of every screen,
         // folded into one digest, so a refactor of the drawing code that
@@ -2240,7 +2333,7 @@ mod tests {
             all = fnv(&h.to_le_bytes(), all);
         });
         assert_eq!(
-            all, 0x57ae_1de1_57e5_0991,
+            all, 0x51c2_f5e5_cd97_09e3,
             "a drawn frame changed; per screen:\n{report}"
         );
     }

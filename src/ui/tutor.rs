@@ -5,7 +5,6 @@
 //! example's board and the lesson beside it serve the library too.
 
 use std::ops::Range;
-use std::sync::OnceLock;
 
 use ratatui::{
     Frame,
@@ -18,8 +17,8 @@ use ratatui::{
 
 use super::{
     ACCENT, BAND_BG, BOARD_H, BRIGHT, CELL_H, CELL_W, DIGIT_GRID_H, DIM, ERR_BG, GREEN, Hit, INK,
-    MUTED, NOTE, NOTE_SEL, PANEL_GROUP_GAP, PANEL_W, PAT_BG, RED, SEL_BG, SURFACE, VIOLET,
-    WIDE_DIGITS, badge, cell_screen, draw_grid, draw_labels, popup_block, push_hit, slot,
+    MUTED, NOTE, NOTE_SEL, PANEL_GROUP_GAP, PAT_BG, RED, SEL_BG, SURFACE, VIOLET, WIDE_DIGITS,
+    badge, cell_screen, draw_grid, draw_labels, popup_block, push_hit, slot,
 };
 use crate::app::{Action, EXAMPLE_STAGES, Scroll, Tutor, TutorStage};
 use crate::logic::{Effect, Link, LinkKind, Role, Step, Technique};
@@ -29,9 +28,16 @@ use crate::tutor::lessons::{Lesson, lesson};
 use crate::tutor::words::{self, EffectText, LegendKind};
 use crate::tutor::{Advice, NoteMode};
 
-/// Columns of text: the panel's width, less the border and a column of
-/// padding on each side.
-pub(crate) const TEXT_W: usize = PANEL_W as usize - 4;
+/// Columns of text in a pane `pane_w` wide: less the border and a column
+/// of padding on each side.
+pub(crate) const fn text_w(pane_w: u16) -> usize {
+    pane_w as usize - 4
+}
+
+/// Columns of text in the narrowest pane, the number pad's width, on the
+/// smallest screen: every lesson has to read well even there.
+#[cfg(test)]
+pub(crate) const MIN_TEXT_W: usize = text_w(super::PANEL_W);
 
 /// `text` broken at spaces into lines at most `width` columns wide. A
 /// word too long for a line of its own is split.
@@ -77,10 +83,10 @@ pub(super) fn heading(t: Technique) -> String {
         .unwrap_or_default()
 }
 
-/// `text`, wrapped to the pane, in `style`.
-fn para(lines: &mut Vec<Line<'static>>, text: &str, style: Style) {
+/// `text`, wrapped to `width` columns, in `style`.
+fn para(lines: &mut Vec<Line<'static>>, text: &str, width: usize, style: Style) {
     lines.extend(
-        wrap(text, TEXT_W)
+        wrap(text, width)
             .into_iter()
             .map(|l| Line::styled(l, style)),
     );
@@ -198,13 +204,14 @@ impl ShowMeView {
     }
 }
 
-/// `None` unless the tutor is showing a step (`Advice::Step` at
-/// `TutorStage::ShowMe`).
-pub(crate) fn show_me_view(tutor: &Tutor) -> Option<ShowMeView> {
+/// How the step the tutor shows lies in its pane, its text `width`
+/// columns wide. `None` unless the tutor is showing a step
+/// (`Advice::Step` at `TutorStage::ShowMe`).
+pub(crate) fn show_me_view(tutor: &Tutor, width: usize) -> Option<ShowMeView> {
     let Advice::Step(step) = &tutor.advice else {
         return None;
     };
-    (tutor.stage == TutorStage::ShowMe).then(|| step_view(tutor, step))
+    (tutor.stage == TutorStage::ShowMe).then(|| step_view(tutor, step, width))
 }
 
 /// The keys under a step the tutor shows, but for the scroll keys.
@@ -217,18 +224,23 @@ fn step_keys(tutor: &Tutor) -> Vec<Key> {
     }
 }
 
-/// How `step` lies in the Show me pane. The window takes the rows the two
-/// edges and the keys leave, less one for the scroll keys' line when the
-/// text needs more.
-fn step_view(tutor: &Tutor, step: &Step) -> ShowMeView {
+/// How `step` lies in the Show me pane, its text `width` columns wide.
+/// The window takes the rows the two edges and the keys leave, less one
+/// for the scroll keys' line when the text needs more.
+fn step_view(tutor: &Tutor, step: &Step, width: usize) -> ShowMeView {
     let mut rows = Vec::new();
     if tutor.mode == NoteMode::PairMarks {
-        para(&mut rows, words::PAIR_MARKS, Style::default().fg(MUTED));
+        para(
+            &mut rows,
+            words::PAIR_MARKS,
+            width,
+            Style::default().fg(MUTED),
+        );
         rows.push(Line::from(""));
     }
-    para(&mut rows, &step.why, Style::default().fg(INK));
+    para(&mut rows, &step.why, width, Style::default().fg(INK));
     rows.push(Line::from(""));
-    effect_lines(&mut rows, step);
+    effect_lines(&mut rows, step, width);
     let room = SHOW_ME_ROWS - 2 - step_keys(tutor).len();
     let window = if rows.len() <= room {
         rows.len()
@@ -255,11 +267,12 @@ pub(super) fn draw_pane(
     let block = popup_block(&title);
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
+    let width = usize::from(inner.width);
 
     // A step's text scrolls between two edges, which say when there is
     // more that way.
     if let Some(step) = shown {
-        let view = step_view(tutor, step);
+        let view = step_view(tutor, step, width);
         let at = scroll.min(view.scroll_max());
         let mut lines = vec![edge(at > 0, "↑ more")];
         lines.extend_from_slice(&view.rows[at..at + view.window]);
@@ -273,7 +286,7 @@ pub(super) fn draw_pane(
     let muted = Style::default().fg(MUTED);
     let mut lines = vec![Line::from("")];
     if tutor.mode == NoteMode::PairMarks && tutor.stage != TutorStage::TryFirst {
-        para(&mut lines, words::PAIR_MARKS, muted);
+        para(&mut lines, words::PAIR_MARKS, width, muted);
         lines.push(Line::from(""));
     }
     let keys = match (&tutor.advice, tutor.stage) {
@@ -281,12 +294,13 @@ pub(super) fn draw_pane(
             para(
                 &mut lines,
                 words::TRY_FIRST,
+                width,
                 ink.add_modifier(Modifier::BOLD),
             );
             lines.push(Line::from(""));
-            para(&mut lines, words::TRY_FIRST_DETAIL, ink);
+            para(&mut lines, words::TRY_FIRST_DETAIL, width, ink);
             lines.push(Line::from(""));
-            para(&mut lines, words::TRY_FIRST_COST, muted);
+            para(&mut lines, words::TRY_FIRST_COST, width, muted);
             vec![
                 key("t", "name a strategy", Action::Tutor),
                 key("Esc", "I'll keep at it", Action::CloseTutor),
@@ -297,6 +311,7 @@ pub(super) fn draw_pane(
             para(
                 &mut lines,
                 &step.technique.name().to_uppercase(),
+                width,
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
             );
             vec![
@@ -308,15 +323,15 @@ pub(super) fn draw_pane(
             unreachable!("Show me is drawn above, Explain beside its example")
         }
         (Advice::WrongDigit(cell), _) => {
-            para(&mut lines, &words::wrong_digit(*cell), ink);
+            para(&mut lines, &words::wrong_digit(*cell), width, ink);
             vec![BACK]
         }
         (Advice::WrongNotes(cell), _) => {
-            para(&mut lines, &words::wrong_notes(*cell), ink);
+            para(&mut lines, &words::wrong_notes(*cell), width, ink);
             vec![BACK]
         }
         (Advice::Stuck, _) => {
-            para(&mut lines, words::STUCK, ink);
+            para(&mut lines, words::STUCK, width, ink);
             vec![key("a", "place one digit", Action::TutorApply), BACK]
         }
     };
@@ -361,7 +376,7 @@ fn put_keys(
         // Keys line up in a column, unless a key is too wide for it or what
         // it does would run off the pane.
         let wide = key.key.chars().count() + 2;
-        let column = if wide <= 5 && 5 + key.what.chars().count() <= TEXT_W {
+        let column = if wide <= 5 && 5 + key.what.chars().count() <= usize::from(inner.width) {
             5
         } else {
             wide
@@ -460,26 +475,24 @@ impl StepsView {
     }
 }
 
-/// How `t`'s lesson lies in the library's pane or the tutor's: laid out
-/// the first time it is asked for, and kept. None if `t` has no worked
-/// example.
-pub(crate) fn steps_view(t: Technique, library: bool) -> Option<&'static StepsView> {
-    static LAID_OUT: [[OnceLock<Option<Box<StepsView>>>; 2]; Technique::ALL.len()] =
-        [const { [OnceLock::new(), OnceLock::new()] }; Technique::ALL.len()];
+/// How `t`'s lesson lies in the library's pane or the tutor's, its text
+/// `width` columns wide. None if `t` has no worked example. Laid out
+/// afresh each time: wrapping a dozen sentences costs next to nothing,
+/// and the width follows the screen's.
+pub(crate) fn steps_view(t: Technique, library: bool, width: usize) -> Option<StepsView> {
     let keys = if library {
         LIBRARY_KEY_ROWS
     } else {
         EXPLAIN_KEY_ROWS
     };
-    LAID_OUT[t as usize][usize::from(library)]
-        .get_or_init(|| Some(Box::new(lay_out(example(t)?, keys))))
-        .as_deref()
+    Some(lay_out(example(t)?, keys, width))
 }
 
-/// How `example`'s lesson lies in its pane. The window takes the rows the
-/// two edges, the legend, a blank row and the pane's `keys` lines leave,
-/// less one for the scroll keys' line when the steps need more.
-fn lay_out(example: &Example, keys: usize) -> StepsView {
+/// How `example`'s lesson lies in its pane, its text `width` columns
+/// wide. The window takes the rows the two edges, the legend, a blank row
+/// and the pane's `keys` lines leave, less one for the scroll keys' line
+/// when the steps need more.
+fn lay_out(example: &Example, keys: usize, width: usize) -> StepsView {
     let lesson = lesson(example.step.technique);
     let mut rows = Vec::new();
     let mut steps = Vec::new();
@@ -491,7 +504,7 @@ fn lay_out(example: &Example, keys: usize) -> StepsView {
             });
         }
         let start = rows.len();
-        for (k, text) in wrap(&format!("{} {step}", n + 1), TEXT_W)
+        for (k, text) in wrap(&format!("{} {step}", n + 1), width)
             .into_iter()
             .enumerate()
         {
@@ -515,7 +528,7 @@ fn lay_out(example: &Example, keys: usize) -> StepsView {
         steps[lit.start].start..steps[lit.end - 1].end
     });
     let mut legend_lines = Vec::new();
-    legend(&mut legend_lines, &lesson, &example.step);
+    legend(&mut legend_lines, &lesson, &example.step, width);
     let room = LESSON_ROWS.saturating_sub(2 + legend_lines.len() + 1 + keys);
     let window = if rows.len() <= room {
         rows.len()
@@ -576,8 +589,8 @@ pub(super) fn draw_lesson(
 
 /// What the example's colours mean: a chip for each role the strategy
 /// marks, the placed digits it reasons from, then what the step removes
-/// or places.
-fn legend(lines: &mut Vec<Line<'static>>, lesson: &Lesson, step: &Step) {
+/// or places, in lines `width` columns wide.
+fn legend(lines: &mut Vec<Line<'static>>, lesson: &Lesson, step: &Step, width: usize) {
     let muted = Style::default().fg(MUTED);
     let bold = Modifier::BOLD;
     for entry in words::legend(lesson, step) {
@@ -590,7 +603,7 @@ fn legend(lines: &mut Vec<Line<'static>>, lesson: &Lesson, step: &Step) {
                     VIOLET
                 };
                 let c = vec![Span::styled(format!(" {digits} "), badge(fill))];
-                chip_line(lines, c, entry.label);
+                chip_line(lines, c, entry.label, width);
             }
             LegendKind::RulesOut => lines.push(Line::from(vec![
                 Span::styled(
@@ -610,7 +623,7 @@ fn legend(lines: &mut Vec<Line<'static>>, lesson: &Lesson, step: &Step) {
                     Span::styled(digits, red.add_modifier(Modifier::CROSSED_OUT)),
                     Span::styled(" ", red),
                 ];
-                chip_line(lines, c, entry.label);
+                chip_line(lines, c, entry.label, width);
             }
         }
     }
@@ -626,11 +639,17 @@ fn spaced(mask: u16) -> String {
 }
 
 /// A legend line: a chip, then what it stands for, which goes on the line
-/// below when a chip with many digits leaves no room beside it.
-fn chip_line(lines: &mut Vec<Line<'static>>, mut chip: Vec<Span<'static>>, name: &str) {
+/// below when a chip with many digits leaves no room beside it in `width`
+/// columns.
+fn chip_line(
+    lines: &mut Vec<Line<'static>>,
+    mut chip: Vec<Span<'static>>,
+    name: &str,
+    width: usize,
+) {
     let muted = Style::default().fg(MUTED);
-    let width: usize = chip.iter().map(Span::width).sum();
-    if width + 1 + name.chars().count() <= TEXT_W {
+    let chip_w: usize = chip.iter().map(Span::width).sum();
+    if chip_w + 1 + name.chars().count() <= width {
         chip.push(Span::styled(format!(" {name}"), muted));
         lines.push(Line::from(chip));
     } else {
@@ -674,8 +693,8 @@ pub(super) fn stage_line(t: Technique, stage: u8) -> Line<'static> {
     ])
 }
 
-/// What the step does, by cell name.
-fn effect_lines(lines: &mut Vec<Line<'static>>, step: &Step) {
+/// What the step does, by cell name, in lines `width` columns wide.
+fn effect_lines(lines: &mut Vec<Line<'static>>, step: &Step, width: usize) {
     let ink = Style::default().fg(INK);
     match words::effect_text(step) {
         EffectText::Placed { cell, digit } => lines.push(Line::styled(
@@ -687,11 +706,11 @@ fn effect_lines(lines: &mut Vec<Line<'static>>, step: &Step) {
                 format!("Not {digit}:"),
                 Style::default().fg(RED).add_modifier(Modifier::BOLD),
             ));
-            para(lines, &cells.join(", "), ink);
+            para(lines, &cells.join(", "), width, ink);
         }
         EffectText::PerCell(texts) => {
             for text in texts {
-                para(lines, &text, ink);
+                para(lines, &text, width, ink);
             }
         }
     }
@@ -1000,9 +1019,9 @@ pub(crate) mod tests {
 
     #[test]
     fn tutor_text_wraps_at_21_columns() {
-        assert_eq!(TEXT_W, 21);
+        assert_eq!(MIN_TEXT_W, 21);
         let text = "Going by placed digits — your notes aren't filled in yet.";
-        let lines = wrap(text, TEXT_W);
+        let lines = wrap(text, MIN_TEXT_W);
         assert!(lines.iter().all(|l| l.chars().count() <= 21), "{lines:?}");
         assert_eq!(lines.join(" "), text, "breaks only at spaces");
         assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
@@ -1013,8 +1032,9 @@ pub(crate) mod tests {
     use crate::logic::Technique;
     use crate::tutor::lessons;
 
-    /// No word of a lesson is longer than the pane's line, so none is
-    /// split mid-word, and every role's chip and name fit side by side. A
+    /// No word of a lesson is longer than the narrowest pane's line, so
+    /// none is split mid-word, and every role's chip and name fit side by
+    /// side. A
     /// lesson has as many steps as it needs: they scroll, so nothing caps
     /// how many or how long.
     #[test]
@@ -1022,12 +1042,14 @@ pub(crate) mod tests {
         for &t in Technique::ALL {
             let lesson = lessons::lesson(t);
             for step in lesson.steps() {
-                let long = step.split_whitespace().find(|w| w.chars().count() > TEXT_W);
+                let long = step
+                    .split_whitespace()
+                    .find(|w| w.chars().count() > MIN_TEXT_W);
                 assert_eq!(long, None, "{t:?}: {step}");
             }
             for role in [lesson.roles.0, lesson.roles.1] {
                 // A chip, a space and the role's name.
-                assert!(3 + 1 + role.chars().count() <= TEXT_W, "{t:?}: {role}");
+                assert!(3 + 1 + role.chars().count() <= MIN_TEXT_W, "{t:?}: {role}");
             }
         }
     }
@@ -1070,12 +1092,14 @@ pub(crate) mod tests {
     }
 
     /// The tutor's keys beside its example, and the scroll keys exactly
-    /// when the steps scroll.
+    /// when the steps scroll. A wide enough pane lines what the keys do up
+    /// in a column, so the spaces after a key vary.
     fn explain_keys_shown(rows: &[String], t: Technique, scrolls: bool) {
-        for want in ["← →  step", "t  show me in my game", "Esc  back to solving"] {
-            assert!(rows.iter().any(|r| r == want), "{t:?}: {want} in {rows:#?}");
+        let shown = |want: &str| rows.iter().any(|r| words_of(r) == want);
+        for want in ["← → step", "t show me in my game", "Esc back to solving"] {
+            assert!(shown(want), "{t:?}: {want} in {rows:#?}");
         }
-        let scroll = rows.iter().any(|r| r == "PgUp PgDn  scroll");
+        let scroll = shown("PgUp PgDn scroll");
         assert_eq!(scroll, scrolls, "{t:?}: {rows:#?}");
     }
 
@@ -1087,6 +1111,8 @@ pub(crate) mod tests {
     /// into view.
     fn scrolls_and_never_cuts(t: Technique, w: u16, h: u16) {
         let mut app = app_explaining(t, 0);
+        app.set_width(w);
+        let width = text_w(lesson_pane_w(w));
         let steps = numbered(t);
         let rows = lesson_rows(&app, w, h);
         // The window runs from under the top edge to the bottom edge,
@@ -1146,21 +1172,21 @@ pub(crate) mod tests {
             lesson_rows(app, w, h)[window.clone()].contains(&line.to_string())
         };
         for step in &steps {
-            assert!(wrap(step, TEXT_W).len() <= window.len(), "{t:?}: {step}");
+            assert!(wrap(step, width).len() <= window.len(), "{t:?}: {step}");
         }
-        let last = wrap(steps.last().unwrap(), TEXT_W).pop().unwrap();
+        let last = wrap(steps.last().unwrap(), width).pop().unwrap();
         assert!(in_window(&app, &last), "{t:?}: the last step at the end");
         app.apply(Action::ScrollLesson(Scroll::Top));
         assert_eq!(
             lesson_rows(&app, w, h)[1],
-            wrap(&steps[0], TEXT_W)[0],
+            wrap(&steps[0], width)[0],
             "{t:?}"
         );
         // Through the stages and back: each brings its first step into view.
         for (delta, stage) in [(1, 1), (1, 2), (-1, 1), (-1, 0)] {
             app.apply(Action::ExampleStep(delta));
             let first = &steps[lesson(t).stage_steps(stage).start];
-            let line = &wrap(first, TEXT_W)[0];
+            let line = &wrap(first, width)[0];
             assert!(in_window(&app, line), "{t:?} at stage {stage}: {line}");
         }
     }
@@ -1173,8 +1199,11 @@ pub(crate) mod tests {
     use crate::sudoku::{
         candidates_mask, dig, full_solution, idx, parse_board, solve_one, test_board,
     };
-    use crate::ui::tests::{W, app_with_game, cell_hits, cell_row, draw, screen, text};
-    use crate::ui::{BG, BOARD_W, MIN_H, MIN_W, PANEL_GAP, board_origin, hit_at};
+    use crate::ui::tests::{W, app_with_game, cell_hits, draw, screen, text};
+    use crate::ui::{
+        BG, MIN_H, MIN_W, PANE_MAX_W, board_origin, hit_at, lesson_pane, lesson_pane_w, origin_of,
+        tutor_panel,
+    };
     use rand::SeedableRng;
     use rand::rngs::StdRng;
 
@@ -1209,9 +1238,24 @@ pub(crate) mod tests {
         (app_showing(game, step.clone(), NoteMode::Full), step)
     }
 
-    /// Where candidate `digit` of `cell` sits on a `W` x 50 screen.
+    /// Where candidate `digit` of `cell` sits on your board, on a `W` x
+    /// 50 screen.
     fn slot_at(cell: usize, digit: u8) -> (u16, u16) {
         let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let (x, y) = cell_screen(ox, oy, cell / 9, cell % 9);
+        slot(x, y, digit)
+    }
+
+    /// Top-left of a worked example's board on a `W` x 50 screen: it and
+    /// the lesson beside it are centred together.
+    fn example_origin() -> (u16, u16) {
+        origin_of(lesson_pane(Rect::new(0, 0, W, 50)))
+    }
+
+    /// Where candidate `digit` of `cell` sits on a worked example's board,
+    /// on a `W` x 50 screen.
+    fn example_slot_at(cell: usize, digit: u8) -> (u16, u16) {
+        let (ox, oy) = example_origin();
         let (x, y) = cell_screen(ox, oy, cell / 9, cell % 9);
         slot(x, y, digit)
     }
@@ -1392,16 +1436,16 @@ pub(crate) mod tests {
 
     /// The tutor pane's inside rows, as drawn `W` columns wide.
     fn pane_rows(lines: &[String]) -> Vec<String> {
-        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
-        let x = usize::from(ox + BOARD_W + PANEL_GAP);
-        let top = usize::from(oy + DIGIT_GRID_H + PANEL_GROUP_GAP);
+        let panel = tutor_panel(Rect::new(0, 0, W, 50));
+        let x = usize::from(panel.x);
+        let top = usize::from(panel.y + DIGIT_GRID_H + PANEL_GROUP_GAP);
         let h = usize::from(BOARD_H - DIGIT_GRID_H - PANEL_GROUP_GAP);
         lines[top + 1..top + h - 1]
             .iter()
             .map(|l| {
                 l.chars()
                     .skip(x + 1)
-                    .take(usize::from(PANEL_W - 2))
+                    .take(usize::from(panel.width - 2))
                     .collect()
             })
             .collect()
@@ -1544,11 +1588,36 @@ pub(crate) mod tests {
             let screen = text(&lines);
             assert!(screen.contains("╭ Tutor ─"), "{presses}: a plain frame");
             assert!(!screen.contains(&heading(step.technique)), "{presses}");
-            assert_eq!(
-                cell_row(&lines, 0, 0, 1),
-                " ".repeat(usize::from(CELL_W)),
-                "{presses}: the board is hidden too"
-            );
+            // Explaining, the frame and the board keep the places the
+            // lesson and its example had, so nothing jumps about.
+            let area = Rect::new(0, 0, W, 50);
+            let explaining = presses == 3;
+            let (ox, oy) = if explaining {
+                example_origin()
+            } else {
+                board_origin(area)
+            };
+            let (x, y) = cell_screen(ox, oy, 0, 0);
+            let row: String = lines[usize::from(y + 1)]
+                .chars()
+                .skip(usize::from(x))
+                .take(usize::from(CELL_W))
+                .collect();
+            let hidden = " ".repeat(usize::from(CELL_W));
+            assert_eq!(row, hidden, "{presses}: the board is hidden too");
+            let pane = if explaining {
+                lesson_pane(area)
+            } else {
+                let panel = tutor_panel(area);
+                let y = panel.y + DIGIT_GRID_H + PANEL_GROUP_GAP;
+                Rect::new(panel.x, y, panel.width, panel.bottom() - y)
+            };
+            let corner = lines[usize::from(pane.y)].chars().nth(usize::from(pane.x));
+            assert_eq!(corner, Some('╭'), "{presses}: the frame at {pane:?}");
+            let right = lines[usize::from(pane.y)]
+                .chars()
+                .nth(usize::from(pane.right() - 1));
+            assert_eq!(right, Some('╮'), "{presses}: the frame at {pane:?}");
         }
     }
 
@@ -1619,13 +1688,22 @@ pub(crate) mod tests {
         assert!(!pane.contains(": not"), "{pane}");
     }
 
-    /// The rows of text in the side panel, `w` columns wide.
+    /// The rows of text in the lesson's pane, on a screen `w` wide.
     fn panel_rows(lines: &[String], w: u16) -> Vec<String> {
-        let (ox, _) = board_origin(Rect::new(0, 0, w, 50));
-        let x = usize::from(ox + BOARD_W + PANEL_GAP + 2);
+        rows_in(lines, lesson_pane(Rect::new(0, 0, w, 50)))
+    }
+
+    /// The rows of text in a side panel at `pane`.
+    fn rows_in(lines: &[String], pane: Rect) -> Vec<String> {
+        let x = usize::from(pane.x + 2);
         lines
             .iter()
-            .map(|l| l.chars().skip(x).take(TEXT_W).collect::<String>())
+            .map(|l| {
+                l.chars()
+                    .skip(x)
+                    .take(text_w(pane.width))
+                    .collect::<String>()
+            })
             .map(|l| l.trim().to_string())
             .collect()
     }
@@ -1633,7 +1711,7 @@ pub(crate) mod tests {
     /// The lines saying what `step` removes or places, as text.
     fn effect_text(step: &Step) -> Vec<String> {
         let mut lines = Vec::new();
-        effect_lines(&mut lines, step);
+        effect_lines(&mut lines, step, MIN_TEXT_W);
         line_texts(&lines)
     }
 
@@ -1651,7 +1729,8 @@ pub(crate) mod tests {
         app.lesson_scroll = at;
         let (_, oy) = board_origin(Rect::new(0, 0, MIN_W, MIN_H));
         let top = usize::from(oy + DIGIT_GRID_H + PANEL_GROUP_GAP) + 1;
-        panel_rows(&draw(app, MIN_W, MIN_H).0, MIN_W)[top..top + SHOW_ME_ROWS].to_vec()
+        let pane = tutor_panel(Rect::new(0, 0, MIN_W, MIN_H));
+        rows_in(&draw(app, MIN_W, MIN_H).0, pane)[top..top + SHOW_ME_ROWS].to_vec()
     }
 
     /// Draw `step` in show me at the minimum size and read it from the
@@ -1660,7 +1739,8 @@ pub(crate) mod tests {
     /// When the text doesn't scroll, that is all on screen at once.
     fn shows_the_effect(game: Game, step: &Step, mode: NoteMode) {
         let mut app = app_showing(game, step.clone(), mode);
-        let view = show_me_view(app.tutor.as_ref().unwrap()).expect("a step on show me");
+        let tutor = app.tutor.as_ref().unwrap();
+        let view = show_me_view(tutor, MIN_TEXT_W).expect("a step on show me");
         let t = step.technique;
         let mut read = Vec::new();
         for at in 0..=view.scroll_max() {
@@ -1770,17 +1850,17 @@ pub(crate) mod tests {
             let Advice::Step(step) = &tutor.advice else {
                 panic!("a step")
             };
-            let view = show_me_view(&tutor).expect("a step on show me");
+            let view = show_me_view(&tutor, MIN_TEXT_W).expect("a step on show me");
             let max = view.scroll_max();
             assert!(max > 0, "{mode:?}");
             // The text: the pair-marks line and a blank row, the reason, a
             // blank row, and what the step does.
             let mut text = Vec::new();
             if mode == NoteMode::PairMarks {
-                text.extend(wrap(words::PAIR_MARKS, TEXT_W));
+                text.extend(wrap(words::PAIR_MARKS, MIN_TEXT_W));
                 text.push(String::new());
             }
-            text.extend(wrap(&step.why, TEXT_W));
+            text.extend(wrap(&step.why, MIN_TEXT_W));
             text.push(String::new());
             text.extend(effect_text(step));
             assert_eq!(line_texts(&view.rows), text, "{mode:?}");
@@ -1923,11 +2003,12 @@ pub(crate) mod tests {
             .max_by_key(|&t| {
                 numbered(t)
                     .iter()
-                    .map(|s| wrap(s, TEXT_W).len() + 1)
+                    .map(|s| wrap(s, text_w(lesson_pane_w(W))).len() + 1)
                     .sum::<usize>()
             })
             .unwrap();
         let mut app = app_explaining(t, 0);
+        app.set_width(W);
         let (lines, hits) = draw(&app, W, 50);
         let y = lines
             .iter()
@@ -1941,10 +2022,14 @@ pub(crate) mod tests {
         for dx in [5, 8, 11, 16] {
             assert_eq!(click(x + dx), Some(Action::ScrollLesson(Scroll::Pages(1))));
         }
+        let view = steps_view(t, false, text_w(lesson_pane_w(W))).unwrap();
         app.apply(click(x + 5).unwrap());
-        assert!(app.lesson_scroll > 0);
+        let at = app.lesson_scroll;
+        assert_eq!(at, view.page(0, 1), "a page on");
+        assert!(at > 0);
         app.apply(click(x).unwrap());
-        assert_eq!(app.lesson_scroll, 0);
+        assert_eq!(app.lesson_scroll, view.page(at, -1), "a page back");
+        assert!(app.lesson_scroll < at);
     }
 
     #[test]
@@ -2016,7 +2101,7 @@ pub(crate) mod tests {
         let t = Technique::BugPlusN;
         let ex = example(t).unwrap();
         let buf = screen(&app_explaining(t, 0), W, 50);
-        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let (ox, oy) = example_origin();
         let outside: Vec<usize> = (0..CELLS)
             .filter(|&i| ex.values[i] == 0 && !ex.step.pattern.cells.contains(&i))
             .collect();
@@ -2047,7 +2132,7 @@ pub(crate) mod tests {
         assert_eq!(ring.first(), Some(&idx(1, 5)));
         assert_eq!(ring.last(), Some(&idx(4, 5)));
         let buf = screen(&app_explaining(t, 0), W, 50);
-        let centre = |c: usize| slot_at(c, 5);
+        let centre = |c: usize| example_slot_at(c, 5);
         let (x, y) = centre(idx(1, 5));
         assert_eq!(buf[(x, y)].symbol(), "╭");
         assert_eq!(buf[(x, y)].fg, INK, "neither link colour");
@@ -2088,7 +2173,7 @@ pub(crate) mod tests {
         let ex = example(t).unwrap();
         let buf = screen(&app, W, 50);
         let (lines, hits) = draw(&app, W, 50);
-        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let (ox, oy) = example_origin();
 
         let header = text(&lines[..usize::from(oy)]);
         assert!(
@@ -2121,7 +2206,7 @@ pub(crate) mod tests {
         let pane = panel_text(&lines, W);
         assert!(text(&lines).contains("╭ Pointing ─"));
         // The lesson starts at its first step; the rest scroll into view.
-        let first = &wrap(&numbered(t)[0], TEXT_W)[0];
+        let first = &wrap(&numbered(t)[0], text_w(lesson_pane_w(W)))[0];
         assert!(pane.contains(first.as_str()), "{pane}");
         assert!(pane.contains(&format!(" {}", lesson(t).roles.0)), "{pane}");
         assert!(pane.contains("removed"), "{pane}");
@@ -2152,7 +2237,7 @@ pub(crate) mod tests {
         let t = Technique::HiddenSingle;
         let placed = &example(t).unwrap().step.pattern.placed;
         assert!(!placed.is_empty());
-        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let (ox, oy) = example_origin();
         for stage in 0..EXAMPLE_STAGES {
             let app = app_explaining(t, stage);
             let buf = screen(&app, W, 50);
@@ -2173,7 +2258,7 @@ pub(crate) mod tests {
         let t = Technique::HiddenPair;
         let ex = example(t).unwrap();
         let buf = screen(&app_explaining(t, 0), W, 50);
-        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let (ox, oy) = example_origin();
         let mut checked = 0;
         for &h in &ex.step.pattern.houses {
             for &c in &HOUSES[h] {
@@ -2203,8 +2288,8 @@ pub(crate) mod tests {
         let &(cell, mask) = removals.first().unwrap();
         let key = ex.step.pattern.marks.iter().find(|m| m.role == Role::Key);
         let key = key.unwrap();
-        let (kx, ky) = slot_at(key.cell, key.digit);
-        let (rx, ry) = slot_at(cell, mask.trailing_zeros() as u8);
+        let (kx, ky) = example_slot_at(key.cell, key.digit);
+        let (rx, ry) = example_slot_at(cell, mask.trailing_zeros() as u8);
         let stage = |n| screen(&app_explaining(t, n), W, 50);
         let first = stage(0);
         assert_ne!(first[(kx, ky)].bg, ACCENT, "no chips yet");
@@ -2238,27 +2323,90 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_lesson_layout_is_built_once() {
-        // Asked for twice, once from another thread, each pane's layout is
-        // the same one; the tutor's and the library's are two.
-        let all = || {
-            let get = |&t| [false, true].map(|library| steps_view(t, library).unwrap());
-            Technique::ALL.iter().map(get).collect::<Vec<_>>()
-        };
-        let there = std::thread::spawn(all);
-        let here = all();
-        let there = there.join().unwrap();
-        for ((t, [tutor, library]), [a, b]) in Technique::ALL.iter().zip(here).zip(there) {
-            assert!(std::ptr::eq(tutor, a) && std::ptr::eq(library, b), "{t:?}");
-            assert!(!std::ptr::eq(tutor, library), "{t:?}");
+    fn explain_reads_wider_on_a_wider_terminal() {
+        // Every lesson, on a screen with room for a pane between the
+        // smallest and the widest, and on one wider than the widest needs.
+        for &t in Technique::ALL {
+            for w in [131, 200] {
+                scrolls_and_never_cuts(t, w, 50);
+            }
         }
+    }
+
+    #[test]
+    fn show_me_reads_wider_on_a_wider_terminal() {
+        // Under the number pad, the step's pane reaches into the room on
+        // the right: its text wraps wider and scrolls less, and the wheel
+        // scrolls it from all of the wider panel.
+        let w = 150;
+        let area = Rect::new(0, 0, w, 50);
+        let mut app = long_step_app(NoteMode::Full);
+        app.set_width(w);
+        let panel = tutor_panel(area);
+        let width = text_w(panel.width);
+        assert!(width > MIN_TEXT_W, "{panel:?}");
+        let tutor = app.tutor.clone().unwrap();
+        let Advice::Step(step) = &tutor.advice else {
+            panic!("a step")
+        };
+        let narrow = show_me_view(&tutor, MIN_TEXT_W).unwrap();
+        let wide = show_me_view(&tutor, width).unwrap();
+        assert!(wide.scroll_max() < narrow.scroll_max());
+        let (buf, drawn) = crate::ui::tests::render_on(&app, w, 50);
+        assert_eq!(drawn.wheel, Some(panel));
+        let lines: Vec<String> = (0..buf.area.height)
+            .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        let top = usize::from(panel.y + DIGIT_GRID_H + PANEL_GROUP_GAP) + 1;
+        let rows = rows_in(&lines, panel);
+        assert_eq!(rows[top + 1], wrap(&step.why, width)[0], "{rows:#?}");
+        assert!(
+            rows.iter().any(|r| r == "Esc  back to solving"),
+            "{rows:#?}"
+        );
+    }
+
+    /// Every width a lesson's text takes, the narrowest pane's to the
+    /// widest's.
+    fn lesson_widths() -> std::ops::RangeInclusive<usize> {
+        MIN_TEXT_W..=text_w(PANE_MAX_W)
+    }
+
+    #[test]
+    fn a_wider_pane_scrolls_a_lesson_less() {
+        // Wider, a step wraps to as many rows or fewer, and so does the
+        // legend: the steps scroll no further, and on the widest pane the
+        // longest lessons scroll less than on the narrowest, or not at all.
+        let (mut narrow, mut wide) = (0, 0);
+        for &t in Technique::ALL {
+            for library in [false, true] {
+                let mut last: Option<StepsView> = None;
+                for width in lesson_widths() {
+                    let view = steps_view(t, library, width).unwrap();
+                    if let Some(narrower) = &last {
+                        assert!(view.rows.len() <= narrower.rows.len(), "{t:?} at {width}");
+                        assert!(view.legend.len() <= narrower.legend.len(), "{t:?}");
+                        let max = view.scroll_max();
+                        assert!(max <= narrower.scroll_max(), "{t:?} at {width}");
+                    }
+                    last = Some(view);
+                }
+                let scrolls = |width| steps_view(t, library, width).unwrap().scrolls();
+                narrow += usize::from(scrolls(*lesson_widths().start()));
+                wide += usize::from(scrolls(*lesson_widths().end()));
+            }
+        }
+        assert!(wide < narrow, "{wide} lessons scroll wide, {narrow} narrow");
     }
 
     #[test]
     fn paging_shows_every_step_whole() {
         for &t in Technique::ALL {
-            for library in [false, true] {
-                let view = steps_view(t, library).unwrap();
+            for (library, width) in [false, true]
+                .into_iter()
+                .flat_map(|library| lesson_widths().map(move |w| (library, w)))
+            {
+                let view = steps_view(t, library, width).unwrap();
                 let steps = &view.steps;
                 let whole = |offsets: &[usize]| {
                     for s in steps {
@@ -2272,7 +2420,7 @@ pub(crate) mod tests {
                         });
                         assert!(
                             seen,
-                            "{t:?} library {library}: step at rows {s:?} {offsets:?}"
+                            "{t:?} library {library} at {width}: step at rows {s:?} {offsets:?}"
                         );
                     }
                 };
@@ -2309,10 +2457,13 @@ pub(crate) mod tests {
         // The library's lesson pane has one key line more than the tutor's,
         // so its steps window is the shorter: what fits the tutor's window
         // may not fit this one.
-        for &t in Technique::ALL {
-            let view = steps_view(t, true).unwrap();
+        for (&t, width) in Technique::ALL
+            .iter()
+            .flat_map(|t| lesson_widths().map(move |w| (t, w)))
+        {
+            let view = steps_view(t, true, width).unwrap();
             for step in numbered(t) {
-                let rows = wrap(&step, TEXT_W).len();
+                let rows = wrap(&step, width).len();
                 assert!(
                     rows <= view.window,
                     "{t:?}: {rows} rows, window {}: {step}",
@@ -2322,12 +2473,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// A row of the side panel's text as `buf` has it, from its first
+    /// A row of the lesson pane's text as `buf` has it, from its first
     /// column of text, and that column.
     fn panel_row(buf: &Buffer, y: u16) -> (String, u16) {
-        let (ox, _) = board_origin(buf.area);
-        let x = ox + BOARD_W + PANEL_GAP + 2;
-        let row = (x..x + TEXT_W as u16)
+        let pane = lesson_pane(buf.area);
+        let x = pane.x + 2;
+        let row = (x..x + text_w(pane.width) as u16)
             .map(|x| buf[(x, y)].symbol())
             .collect::<String>();
         (row.trim_end().to_string(), x)
@@ -2340,6 +2491,7 @@ pub(crate) mod tests {
         for &t in Technique::ALL {
             let steps = numbered(t);
             let mut app = app_explaining(t, 0);
+            app.set_width(W);
             for stage in 0..EXAMPLE_STAGES {
                 if stage > 0 {
                     app.apply(Action::ExampleStep(1));
@@ -2349,7 +2501,8 @@ pub(crate) mod tests {
                 let mut shown = Vec::new();
                 for y in 0..buf.area.height {
                     let (row, x) = panel_row(&buf, y);
-                    let Some(n) = steps.iter().position(|s| wrap(s, TEXT_W)[0] == row) else {
+                    let width = text_w(lesson_pane_w(W));
+                    let Some(n) = steps.iter().position(|s| wrap(s, width)[0] == row) else {
                         continue;
                     };
                     shown.push(n);
