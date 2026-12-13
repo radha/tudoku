@@ -5,6 +5,7 @@
 //! locally; there is no network access at any point.
 
 mod app;
+mod keys;
 mod ui;
 
 use tudoku_core::{deal, game, library, logic, store, sudoku, tutor};
@@ -350,7 +351,8 @@ fn event_loop(
         let event = event::read()?;
         let action = match event {
             Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
-                app.key_action(key.code, key.modifiers)
+                key_from(key.code, key.modifiers)
+                    .and_then(|(code, mods)| app.key_action(code, mods))
             }
             Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
                 ui::hit_at(&hits, m.column, m.row)
@@ -579,9 +581,65 @@ fn main() {
     }
 }
 
+/// The app's key for a terminal key, or `None` for one it has no use for.
+/// Only Control, Shift and Alt carry over; the rest of crossterm's modifiers
+/// (Super, Hyper, Meta) are dropped.
+fn key_from(
+    code: crossterm::event::KeyCode,
+    mods: crossterm::event::KeyModifiers,
+) -> Option<(keys::KeyCode, keys::KeyModifiers)> {
+    use crossterm::event::{KeyCode as Ct, KeyModifiers as Cm};
+    use keys::{KeyCode as K, KeyModifiers as M};
+    let code = match code {
+        Ct::Char(c) => K::Char(c),
+        Ct::Up => K::Up,
+        Ct::Down => K::Down,
+        Ct::Left => K::Left,
+        Ct::Right => K::Right,
+        Ct::Home => K::Home,
+        Ct::End => K::End,
+        Ct::PageUp => K::PageUp,
+        Ct::PageDown => K::PageDown,
+        Ct::Enter => K::Enter,
+        Ct::Esc => K::Esc,
+        Ct::Backspace => K::Backspace,
+        Ct::Delete => K::Delete,
+        Ct::F(n) => K::F(n),
+        _ => return None,
+    };
+    let mut out = M::NONE;
+    for (from, to) in [
+        (Cm::SHIFT, M::SHIFT),
+        (Cm::CONTROL, M::CONTROL),
+        (Cm::ALT, M::ALT),
+    ] {
+        if mods.contains(from) {
+            out = out | to;
+        }
+    }
+    Some((code, out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_keys_become_the_app_s_keys() {
+        use crate::keys::{KeyCode as K, KeyModifiers as M};
+        use crossterm::event::{KeyCode as Ct, KeyModifiers as Cm};
+        let cases = [
+            (Ct::Char('x'), Cm::NONE, Some((K::Char('x'), M::NONE))),
+            (Ct::Char('z'), Cm::CONTROL, Some((K::Char('z'), M::CONTROL))),
+            (Ct::F(1), Cm::NONE, Some((K::F(1), M::NONE))),
+            (Ct::PageDown, Cm::SHIFT, Some((K::PageDown, M::SHIFT))),
+            (Ct::Esc, Cm::NONE, Some((K::Esc, M::NONE))),
+            (Ct::Tab, Cm::NONE, None),
+        ];
+        for (code, mods, want) in cases {
+            assert_eq!(key_from(code, mods), want, "{code:?} {mods:?}");
+        }
+    }
 
     #[test]
     fn the_search_follows_the_request() {

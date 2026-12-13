@@ -16,10 +16,9 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyModifiers};
-
 use crate::deal::{Deal, Difficulty, level_of};
 use crate::game::Game;
+use crate::keys::{KeyCode, KeyModifiers};
 use crate::library::{self, Library};
 use crate::logic::Technique;
 use crate::store::{Stats, Store};
