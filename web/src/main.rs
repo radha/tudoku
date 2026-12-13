@@ -130,7 +130,11 @@ mod page {
                 let on_page = e
                     .target()
                     .and_then(|t| t.dyn_into::<Element>().ok())
-                    .is_some_and(|t| matches!(t.tag_name().as_str(), "A" | "BUTTON" | "INPUT"));
+                    .is_some_and(|t| match t.tag_name().as_str() {
+                        "A" | "BUTTON" => matches!(e.key().as_str(), "Enter" | " "),
+                        "INPUT" => true,
+                        _ => false,
+                    });
                 if on_page {
                     return;
                 }
