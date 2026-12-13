@@ -7,6 +7,26 @@ game's size in the page and on touch devices were settled as calls; see the
 sections "The game's size and look in the page" and "The page around the
 game", and "Calls made in the design".
 
+Built 2026-12-13 on branch `web-demo`. The terminal measures the same
+before (`main` plus this spec) and after:
+
+| Check | Before | After |
+|---|---|---|
+| `cargo tree`, tudoku and tudoku-core (native) | — | identical |
+| grade-bench hashes | — | identical |
+| grade-bench, µs/puzzle (3 runs) | hard 39.4–39.6, master 71.6–71.8, full 327.1–328.9 | hard 39.3–39.5, master 71.3–71.7, full 327.5–329.5 |
+| `--offline-check`, median deal, `main`'s binary against the branch's, alternated 10 times | Easy 52 µs, Medium 626 µs, Hard 926 µs, Master 2.5 ms, Zen 2 ms | Easy 58 µs, Medium 522 µs, Hard 759 µs, Master 1 ms, Zen 1.5 ms |
+| Release binary | 1,498,624 B | 1,497,504 B |
+| Tests | 379 | 410, plus 1 slow test run with `--ignored` |
+
+In the browser (release build, `[profile.web]`), a frame with the clock
+running costs 1.3 ms of script (median; p95 1.5 ms). The live practice
+search failed the gate: Sue de Coq's median was about 5 minutes and Hidden
+Quad's 11.8 s, while AIC with ALS took 0.37 s. So the page now deals one of
+Gridsage's shipped puzzles after 2 s for the six strategies Gridsage ships,
+and `d` to the board takes 2.1 s for Sue de Coq and Hidden Quad (see "Calls
+made in the design").
+
 ## Intent
 
 People browsing the tudoku repo should be able to **try the game before
@@ -371,6 +391,14 @@ Run on the owner's Linux machine, before the change (on `main`) and after:
    other origin (browser network panel).
 
 ## Calls made in the design (owner to check)
+
+- **Practice in the browser (owner, 2026-12-13, after the gate failed):**
+  the page reuses Gridsage's shipped puzzles, 12 each for Sue de Coq,
+  Hidden Quad, Jellyfish, Remote Pair, Death Blossom and Finned Jellyfish
+  (`web/src/shipped.rs` and `web/src/shipped_deals.txt`, copied from
+  sudokututor at 3a04f0a). After 2 s of live search for one of those six,
+  it deals a shipped puzzle instead. Web only: the terminal still searches
+  live on every core.
 
 - Saves and stats are kept in the browser (`localStorage`), so a reload
   doesn't lose the game and the page behaves like the terminal app.
