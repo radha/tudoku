@@ -1,0 +1,7 @@
+# `trunk serve` previews the page at http://127.0.0.1:8080/tudoku/, and
+# `trunk build --release` builds it into dist/ for GitHub Pages, where it
+# lives at /tudoku/.
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/tudoku/"

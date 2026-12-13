@@ -9,11 +9,12 @@ tudoku = { path = ".." }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ratzilla = "0.3.1"
+rand = "0.10.5"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3.107", features = [
     "Window", "Document", "Element", "HtmlElement", "KeyboardEvent",
     "MediaQueryList", "FontFaceSet", "CssStyleDeclaration", "DomRect",
-    "WheelEvent", "MouseEvent", "Event", "EventTarget",
+    "WheelEvent", "MouseEvent", "Event", "EventTarget", "DomTokenList",
 ] }
 console_error_panic_hook = "0.1"

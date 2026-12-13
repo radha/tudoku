@@ -1162,6 +1162,7 @@ name = "tudoku-web"
 version = "0.4.0"
 dependencies = [
  "console_error_panic_hook",
+ "rand",
  "ratzilla",
  "tudoku",
  "wasm-bindgen",

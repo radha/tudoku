@@ -1,0 +1,302 @@
+//! The page: tudoku's own app and screen, drawn in the browser by ratzilla's
+//! DOM backend. There is nothing here on native targets.
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    console_error_panic_hook::set_once();
+    wasm_bindgen_futures::spawn_local(page::run());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {}
+
+#[cfg(target_arch = "wasm32")]
+mod page {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use ratzilla::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratzilla::ratatui::backend::Backend;
+    use ratzilla::ratatui::layout::{Rect, Size};
+    use ratzilla::ratatui::{Terminal, TerminalOptions, Viewport};
+    use ratzilla::{DomBackend, WebRenderer};
+    use tudoku::app::App;
+    use tudoku::deal::{self, Progress, Search};
+    use tudoku::drive::{SearchChange, search_change};
+    use tudoku::game::Game;
+    use tudoku::store::Store;
+    use tudoku::ui::{self, Hit, MIN_H, MIN_W};
+    use tudoku_web::{fit, keys};
+    use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+    use wasm_bindgen_futures::JsFuture;
+    use web_sys::{Document, Element, HtmlElement, KeyboardEvent, Window};
+
+    /// The bar above the game, in CSS pixels: `#game` is `calc(100vh - 40px)` tall.
+    const BAR_PX: f64 = 40.0;
+    /// The font size a cell is first measured at.
+    const PROBE_PX: f64 = 100.0;
+    /// The most font sizes `fit_game` tries before it shows the still view.
+    const FIT_TRIES: usize = 24;
+
+    /// What the events and the frames share.
+    struct Shared {
+        app: App,
+        /// The last frame's click targets.
+        hits: Vec<Hit>,
+        /// The last frame's size, in cells, for turning a point on the page into a cell.
+        size: Size,
+    }
+
+    pub async fn run() {
+        let window = web_sys::window().expect("a window");
+        let document = window.document().expect("a document");
+        let body = document.body().expect("a body");
+        // Touch only (phones, tablets): no keyboard to play with.
+        let fine = window
+            .match_media("(any-pointer: fine)")
+            .ok()
+            .flatten()
+            .is_some_and(|m| m.matches());
+        if !fine {
+            let _ = body.class_list().add_1("still");
+            return;
+        }
+        // Measure the page's own font, not the fallback shown while it loads. A font that
+        // fails to load leaves the fallback.
+        let _ = JsFuture::from(document.fonts().load("16px TudokuMono")).await;
+        let game: HtmlElement = document
+            .get_element_by_id("game")
+            .expect("#game")
+            .dyn_into()
+            .expect("#game is an HTML element");
+        let Some(cell) = cell_size(&document, &game, Some(PROBE_PX)) else {
+            let _ = body.class_list().add_1("still");
+            return;
+        };
+        let probe = (cell.w / PROBE_PX, cell.h / PROBE_PX);
+        fit_game(&window, &document, &body, &game, probe);
+        // Sized again on every resize, and drawn on a new grid at the next frame.
+        let resized = Rc::new(Cell::new(false));
+        let on_resize = Closure::<dyn FnMut()>::new({
+            let (window, document, body, game) =
+                (window.clone(), document.clone(), body.clone(), game.clone());
+            let resized = resized.clone();
+            move || {
+                fit_game(&window, &document, &body, &game, probe);
+                resized.set(true);
+            }
+        });
+        let _ =
+            window.add_event_listener_with_callback("resize", on_resize.as_ref().unchecked_ref());
+        on_resize.forget();
+
+        let shared = Rc::new(RefCell::new(Shared {
+            app: App::new(Store::browser()),
+            hits: Vec::new(),
+            size: Size::default(),
+        }));
+
+        let on_key = Closure::<dyn FnMut(KeyboardEvent)>::new({
+            let shared = shared.clone();
+            move |e: KeyboardEvent| {
+                let Some((code, mods)) = keys::from_browser(
+                    &e.key(),
+                    e.ctrl_key(),
+                    e.shift_key(),
+                    e.alt_key(),
+                    e.meta_key(),
+                ) else {
+                    return;
+                };
+                let mut s = shared.borrow_mut();
+                // A key the game uses is kept from the browser; any other is left to it.
+                if let Some(action) = s.app.key_action(code, mods) {
+                    e.prevent_default();
+                    // Quitting is Task 10's: for now the page stays as it is.
+                    let _quit = s.app.apply(action);
+                }
+            }
+        });
+        let _ = window.add_event_listener_with_callback("keydown", on_key.as_ref().unchecked_ref());
+        on_key.forget();
+
+        let mut terminal = terminal(&game, &shared);
+        let mut search: Option<Search> = None;
+        every_frame(move || {
+            if resized.replace(false) {
+                terminal = self::terminal(&game, &shared);
+            }
+            let mut guard = shared.borrow_mut();
+            let s = &mut *guard;
+            s.app.autosave();
+            if let Some(level) = s.app.dealing {
+                // Milliseconds, as in the terminal: dealt before this frame is drawn.
+                let dealt = deal::deal(level, &mut rand::rng());
+                s.app
+                    .start_game(Game::new(level, dealt.puzzle, dealt.solution));
+            }
+            // The practice search works for one slice a frame.
+            match search_change(s.app.practising(), search.as_ref().map(Search::technique)) {
+                SearchChange::Start(t) => search = Some(Search::start(t)),
+                SearchChange::Stop => search = None,
+                SearchChange::Keep => {}
+            }
+            match search.as_ref().map(Search::poll) {
+                Some(Progress::Found(found)) => {
+                    search = None;
+                    s.app.practice_found(found);
+                }
+                Some(Progress::Failed) => {
+                    search = None;
+                    s.app.practice_failed();
+                }
+                Some(Progress::Waiting) | None => {}
+            }
+            terminal
+                .draw(|f| {
+                    let area = f.area();
+                    s.app.set_fits(ui::fits(area));
+                    s.app.set_width(area.width);
+                    let ui::Drawn { hits, .. } = ui::render(f, &s.app);
+                    s.hits = hits;
+                    s.size = area.as_size();
+                })
+                .expect("drawing the game");
+        });
+    }
+
+    /// A terminal on a new grid in `#game`, at the font `#game` has now, with left clicks
+    /// going to the game.
+    fn terminal(game: &HtmlElement, shared: &Rc<RefCell<Shared>>) -> Terminal<DomBackend> {
+        // With an old grid in place, the backend would build its grid again at its first
+        // draw and leave its click listener on the one it built here.
+        game.set_inner_html("");
+        let mut dom = DomBackend::new_by_id("game").expect("the DOM backend");
+        // ratzilla gives the terminal the window's size at a guessed 10×20 px a cell, but
+        // lays its grid out from the cell it measures: draw on the grid's size.
+        let Size { width, height } = dom.window_size().expect("the grid's size").columns_rows;
+        let viewport = Viewport::Fixed(Rect::new(0, 0, width, height));
+        let mut terminal =
+            Terminal::with_options(dom, TerminalOptions { viewport }).expect("a terminal");
+        let shared = shared.clone();
+        terminal
+            .on_mouse_event(move |e: MouseEvent| {
+                if e.kind != MouseEventKind::ButtonDown(MouseButton::Left) {
+                    return;
+                }
+                let mut s = shared.borrow_mut();
+                if let Some(action) = ui::hit_at(&s.hits, e.col, e.row) {
+                    let _quit = s.app.apply(action);
+                }
+            })
+            .expect("clicks");
+        terminal
+    }
+
+    /// Calls `frame` on every animation frame for as long as the page is open.
+    fn every_frame(mut frame: impl FnMut() + 'static) {
+        let next = Rc::new(RefCell::new(None::<Closure<dyn FnMut()>>));
+        let again = next.clone();
+        *next.borrow_mut() = Some(Closure::new(move || {
+            frame();
+            request_frame(again.borrow().as_ref());
+        }));
+        request_frame(next.borrow().as_ref());
+    }
+
+    fn request_frame(callback: Option<&Closure<dyn FnMut()>>) {
+        if let (Some(window), Some(callback)) = (web_sys::window(), callback) {
+            let _ = window.request_animation_frame(callback.as_ref().unchecked_ref());
+        }
+    }
+
+    /// Sets the game's font to the largest size at which `MIN_W`×`MIN_H` cells fit under
+    /// the bar, or shows the still view when they can't. `probe` is a cell's width and
+    /// height per pixel of font size, measured at `PROBE_PX`.
+    fn fit_game(
+        window: &Window,
+        document: &Document,
+        body: &HtmlElement,
+        game: &HtmlElement,
+        probe: (f64, f64),
+    ) {
+        let px = |v: Result<JsValue, JsValue>| v.ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let (w, h) = (px(window.inner_width()), px(window.inner_height()) - BAR_PX);
+        let classes = body.class_list();
+        let mut font = fit::font_px(w, h, probe.0, probe.1);
+        for _ in 0..FIT_TRIES {
+            // Whole 1/64 px, the steps the browser sizes fonts in.
+            let Some(size) = font.map(|f| (f * 64.0).floor() / 64.0) else {
+                break;
+            };
+            let _ = game.style().set_property("font-size", &format!("{size}px"));
+            let _ = classes.remove_1("still");
+            let Some(cell) = cell_size(document, game, None) else {
+                break;
+            };
+            // Whole cells, as ratzilla counts them.
+            if (w / cell.w).floor() < f64::from(MIN_W) || (h / cell.h).floor() < f64::from(MIN_H) {
+                // The browser rounds a line's height to whole pixels, so the cell can come
+                // out taller than the probe said: size again from the cell measured here.
+                font = fit::font_px(w, h, cell.w / size, cell.h / size);
+                continue;
+            }
+            // The browser floors widths to 1/64 px, so at some sizes `2ch` is 1/64 px wider
+            // than two `1ch`, and a line with wide glyphs (０-９, 🎓) slides along until its
+            // backgrounds stop lining up with the lines around it: a step down will do.
+            if cell.w2 != 2.0 * cell.w {
+                font = Some(size - 1.0 / 64.0);
+                continue;
+            }
+            // Every cell a line high, whichever font draws it: a fallback glyph's taller
+            // line (０-９, 🎓) then sits centred in its cell. The probe keeps measuring
+            // `normal`.
+            let _ = game
+                .style()
+                .set_property("line-height", &format!("{}px", cell.h));
+            return;
+        }
+        let _ = classes.add_1("still");
+    }
+
+    /// A cell as the browser lays it out.
+    struct CellSize {
+        /// `1ch`, in pixels.
+        w: f64,
+        /// A line, in pixels.
+        h: f64,
+        /// `2ch`, a wide glyph's cell, in pixels.
+        w2: f64,
+    }
+
+    /// One cell's size, measured as ratzilla measures it, in `parent`'s font (at `font_px`
+    /// when given), and a wide glyph's cell beside it.
+    fn cell_size(document: &Document, parent: &Element, font_px: Option<f64>) -> Option<CellSize> {
+        let pre = document.create_element("pre").ok()?;
+        let mut style = String::from("margin:0;padding:0;border:0;line-height:normal;");
+        if let Some(font) = font_px {
+            style.push_str(&format!("font-size:{font}px;"));
+        }
+        pre.set_attribute("style", &style).ok()?;
+        let span = |width: &str| -> Option<Element> {
+            let span = document.create_element("span").ok()?;
+            span.set_attribute("style", &format!("display:inline-block;width:{width}"))
+                .ok()?;
+            span.set_text_content(Some("\u{2588}"));
+            pre.append_child(&span).ok()?;
+            Some(span)
+        };
+        let (one, two) = (span("1ch")?, span("2ch")?);
+        parent.append_child(&pre).ok()?;
+        let (rect, wide) = (
+            one.get_bounding_client_rect(),
+            two.get_bounding_client_rect(),
+        );
+        let _ = parent.remove_child(&pre);
+        (rect.width() > 0.0 && rect.height() > 0.0).then(|| CellSize {
+            w: rect.width(),
+            h: rect.height(),
+            w2: wide.width(),
+        })
+    }
+}

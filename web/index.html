@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tudoku · sudoku with a tutor</title>
+  <link data-trunk rel="rust" data-bin="tudoku-web" data-wasm-opt="s" data-cargo-profile-release="web">
+  <!-- The font and its licence, served together under fonts/. -->
+  <link data-trunk rel="copy-dir" href="fonts">
+  <link rel="preload" href="fonts/DejaVuSansMono-subset.woff2" as="font" type="font/woff2" crossorigin>
+  <style>
+    /* DejaVu Sans Mono, cut down to what the game draws (see subset-font.sh).
+       ０-９, ⏱ and 🎓 come from a system font. */
+    @font-face {
+      font-family: TudokuMono;
+      src: url("fonts/DejaVuSansMono-subset.woff2") format("woff2");
+    }
+    html, body {
+      margin: 0;
+      overflow: hidden;
+      background: rgb(13, 15, 22); /* the game's BG */
+    }
+    /* The game fills the window under the bar's 40 px. Its font size is set
+       by the page's code to fit at least 103×39 cells. */
+    #game {
+      height: calc(100vh - 40px);
+      overflow: hidden;
+      background: rgb(13, 15, 22);
+      font-family: TudokuMono, monospace;
+    }
+    #game pre {
+      margin: 0;
+      font-family: inherit;
+    }
+    /* The grid is as wide as its cells, so a click's place in it, which
+       ratzilla scales by the grid's width, gives the cell under the pointer. */
+    #game_ratzilla_grid {
+      width: fit-content;
+    }
+    /* Every cell is one character wide, so wide glyphs (０-９, 🎓) and
+       glyphs from a fallback font stay on the grid. Cells hang from the top
+       of their line: a fallback font's taller line would otherwise move the
+       baseline, and the whole line with it. */
+    #game pre span {
+      display: inline-block;
+      width: 1ch;
+      overflow: visible;
+      vertical-align: top;
+    }
+  </style>
+</head>
+<body>
+  <div id="game"></div>
+</body>
+</html>
