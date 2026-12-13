@@ -20,16 +20,16 @@ mod page {
     use ratzilla::ratatui::layout::{Rect, Size};
     use ratzilla::ratatui::{Terminal, TerminalOptions, Viewport};
     use ratzilla::{DomBackend, WebRenderer};
-    use tudoku::app::App;
+    use tudoku::app::{Action, App};
     use tudoku::deal::{self, Progress, Search};
-    use tudoku::drive::{SearchChange, search_change};
+    use tudoku::drive::{SearchChange, search_change, wheel_action};
     use tudoku::game::Game;
     use tudoku::store::Store;
     use tudoku::ui::{self, Hit, MIN_H, MIN_W};
     use tudoku_web::{fit, keys};
     use wasm_bindgen::{JsCast, JsValue, closure::Closure};
     use wasm_bindgen_futures::JsFuture;
-    use web_sys::{Document, Element, HtmlElement, KeyboardEvent, Window};
+    use web_sys::{Document, Element, HtmlElement, KeyboardEvent, WheelEvent, Window};
 
     /// The bar above the game, in CSS pixels: `#game` is `calc(100vh - 40px)` tall.
     const BAR_PX: f64 = 40.0;
@@ -43,8 +43,19 @@ mod page {
         app: App,
         /// The last frame's click targets.
         hits: Vec<Hit>,
-        /// The last frame's size, in cells, for turning a point on the page into a cell.
+        /// The pane the wheel scrolls in the last frame, if any.
+        wheel: Option<Rect>,
+        /// The last frame's size, in cells, for turning a point on the page into a cell
+        /// (the wheel's; clicks are turned into cells by ratzilla).
         size: Size,
+    }
+
+    /// Applies `action`. The app asking to quit has nowhere to go in a browser: it goes to
+    /// the title screen instead, as `m` does, and that saves the game (once).
+    fn apply(app: &mut App, action: Action) {
+        if app.apply(action) {
+            app.apply(Action::ToTitle);
+        }
     }
 
     pub async fn run() {
@@ -93,6 +104,7 @@ mod page {
         let shared = Rc::new(RefCell::new(Shared {
             app: App::new(Store::browser()),
             hits: Vec::new(),
+            wheel: None,
             size: Size::default(),
         }));
 
@@ -112,13 +124,89 @@ mod page {
                 // A key the game uses is kept from the browser; any other is left to it.
                 if let Some(action) = s.app.key_action(code, mods) {
                     e.prevent_default();
-                    // Quitting is Task 10's: for now the page stays as it is.
-                    let _quit = s.app.apply(action);
+                    apply(&mut s.app, action);
                 }
             }
         });
         let _ = window.add_event_listener_with_callback("keydown", on_key.as_ref().unchecked_ref());
         on_key.forget();
+
+        // The wheel over the lesson pane scrolls it. ratzilla doesn't report the wheel, so
+        // it is turned into a cell here, against the same grid element, and by the same
+        // scaling, as ratzilla's clicks.
+        let on_wheel = Closure::<dyn FnMut(WheelEvent)>::new({
+            let (shared, document) = (shared.clone(), document.clone());
+            move |e: WheelEvent| {
+                let Some(grid) = document.get_element_by_id("game_ratzilla_grid") else {
+                    return;
+                };
+                let rect = grid.get_bounding_client_rect();
+                let mut s = shared.borrow_mut();
+                let Some((col, row)) = fit::cell_at(
+                    f64::from(e.client_x()) - rect.left(),
+                    f64::from(e.client_y()) - rect.top(),
+                    rect.width(),
+                    rect.height(),
+                    s.size.width,
+                    s.size.height,
+                ) else {
+                    return;
+                };
+                let dy = e.delta_y();
+                if dy == 0.0 {
+                    return;
+                }
+                if let Some(action) = wheel_action(s.wheel, col, row, dy < 0.0) {
+                    e.prevent_default();
+                    apply(&mut s.app, action);
+                }
+            }
+        });
+        let not_passive = web_sys::AddEventListenerOptions::new();
+        not_passive.set_passive(false);
+        let _ = game.add_event_listener_with_callback_and_add_event_listener_options(
+            "wheel",
+            on_wheel.as_ref().unchecked_ref(),
+            &not_passive,
+        );
+        on_wheel.forget();
+
+        // Looking away pauses the game; leaving the page saves it.
+        let listen = |target: &web_sys::EventTarget, event: &str, f: Box<dyn FnMut()>| {
+            let f = Closure::<dyn FnMut()>::new(f);
+            let _ = target.add_event_listener_with_callback(event, f.as_ref().unchecked_ref());
+            f.forget();
+        };
+        let focus = |on: bool| -> Box<dyn FnMut()> {
+            let shared = shared.clone();
+            Box::new(move || shared.borrow_mut().app.set_focus(on))
+        };
+        listen(&window, "blur", focus(false));
+        listen(&window, "focus", focus(true));
+        listen(
+            &document,
+            "visibilitychange",
+            Box::new({
+                let (shared, document) = (shared.clone(), document.clone());
+                move || {
+                    let mut s = shared.borrow_mut();
+                    if document.hidden() {
+                        s.app.set_focus(false);
+                        s.app.save();
+                    } else {
+                        s.app.set_focus(true);
+                    }
+                }
+            }),
+        );
+        listen(
+            &window,
+            "pagehide",
+            Box::new({
+                let shared = shared.clone();
+                move || shared.borrow_mut().app.save()
+            }),
+        );
 
         let mut terminal = terminal(&game, &shared);
         let mut search: Option<Search> = None;
@@ -157,8 +245,9 @@ mod page {
                     let area = f.area();
                     s.app.set_fits(ui::fits(area));
                     s.app.set_width(area.width);
-                    let ui::Drawn { hits, .. } = ui::render(f, &s.app);
+                    let ui::Drawn { hits, wheel } = ui::render(f, &s.app);
                     s.hits = hits;
+                    s.wheel = wheel;
                     s.size = area.as_size();
                 })
                 .expect("drawing the game");
@@ -186,7 +275,7 @@ mod page {
                 }
                 let mut s = shared.borrow_mut();
                 if let Some(action) = ui::hit_at(&s.hits, e.col, e.row) {
-                    let _quit = s.app.apply(action);
+                    apply(&mut s.app, action);
                 }
             })
             .expect("clicks");
