@@ -160,17 +160,17 @@ pub trait Shelf {
 impl Shelf for web_sys::Storage {
     fn get(&self, key: &str) -> io::Result<Option<String>> {
         self.get_item(key)
-            .map_err(|e| io::Error::other(format!("{e:?}")))
+            .map_err(|_| io::Error::other("browser storage can't be read"))
     }
 
     fn set(&self, key: &str, value: &str) -> io::Result<()> {
         self.set_item(key, value)
-            .map_err(|e| io::Error::other(format!("{e:?}")))
+            .map_err(|_| io::Error::other("browser storage is full or turned off"))
     }
 
     fn remove(&self, key: &str) -> io::Result<()> {
         self.remove_item(key)
-            .map_err(|e| io::Error::other(format!("{e:?}")))
+            .map_err(|_| io::Error::other("browser storage can't be changed"))
     }
 }
 
