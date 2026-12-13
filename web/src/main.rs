@@ -20,16 +20,21 @@ mod page {
     use ratzilla::ratatui::layout::{Rect, Size};
     use ratzilla::ratatui::{Terminal, TerminalOptions, Viewport};
     use ratzilla::{DomBackend, WebRenderer};
+    use std::time::Duration;
     use tudoku::app::{Action, App};
     use tudoku::deal::{self, Progress, Search};
     use tudoku::drive::{SearchChange, search_change, wheel_action};
     use tudoku::game::Game;
     use tudoku::store::Store;
+    use tudoku::time::Instant;
     use tudoku::ui::{self, Hit, MIN_H, MIN_W};
-    use tudoku_web::{fit, keys};
+    use tudoku_web::{fit, keys, shipped};
     use wasm_bindgen::{JsCast, closure::Closure};
     use wasm_bindgen_futures::JsFuture;
     use web_sys::{Document, Element, HtmlElement, KeyboardEvent, WheelEvent};
+
+    /// How long a practice search runs before a shipped puzzle is dealt instead.
+    const SHIPPED_AFTER: Duration = Duration::from_secs(2);
 
     /// The font size a cell is first measured at.
     const PROBE_PX: f64 = 100.0;
@@ -219,6 +224,7 @@ mod page {
 
         let mut terminal = terminal(&game, &shared);
         let mut search: Option<Search> = None;
+        let mut searching_since = Instant::now();
         every_frame(move || {
             // The still view hides the game: it is paused and not drawn, and the grid is
             // built again when the game comes back (`resized` stays set until then).
@@ -237,9 +243,21 @@ mod page {
             }
             // The practice search works for one slice a frame.
             match search_change(s.app.practising(), search.as_ref().map(Search::technique)) {
-                SearchChange::Start(t) => search = Some(Search::start(t)),
+                SearchChange::Start(t) => {
+                    search = Some(Search::start(t));
+                    searching_since = Instant::now();
+                }
                 SearchChange::Stop => search = None,
                 SearchChange::Keep => {}
+            }
+            // A strategy that takes the browser too long to find gets a shipped puzzle.
+            if let Some(t) = search.as_ref().map(Search::technique)
+                && shipped::has(t)
+                && searching_since.elapsed() >= SHIPPED_AFTER
+                && let Some(shipped_deal) = shipped::deal(t, &mut rand::rng())
+            {
+                search = None;
+                s.app.practice_found(shipped_deal.deal);
             }
             match search.as_ref().map(Search::poll) {
                 Some(Progress::Found(found)) => {
