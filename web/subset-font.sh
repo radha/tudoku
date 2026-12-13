@@ -27,4 +27,4 @@ pyftsubset "$src" --output-file=DejaVuSansMono-subset.woff2 --flavor=woff2 \
   --layout-features='' --drop-tables+=GSUB,GPOS,GDEF,FFTM \
   --no-hinting --no-glyph-names
 echo "wrote web/fonts/DejaVuSansMono-subset.woff2" \
-  "($(stat -c%s DejaVuSansMono-subset.woff2) bytes)"
+  "($(wc -c < DejaVuSansMono-subset.woff2 | tr -d ' ') bytes)"

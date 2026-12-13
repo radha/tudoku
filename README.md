@@ -4,6 +4,8 @@ A good-looking Sudoku TUI built with Rust and Ratatui. Puzzles are generated
 locally and graded by a human-style logic solver — no network access, ever.
 Play with the keyboard, the mouse, or both.
 
+**Try it in your browser:** https://radha.github.io/tudoku/ (a computer with a keyboard; on Android, Gridsage is coming to Google Play).
+
 ## Run
 
 ```sh
@@ -180,6 +182,7 @@ Esc.
 cargo test --workspace                   # solver, grader, generator + UI tests
 cargo run --release -- --offline-check   # deals 5 puzzles per level, checks them, reports median deal time
 cargo run --release -- --find-examples   # finds the tutor's worked examples still missing
+cd web && trunk serve   # the browser demo at http://127.0.0.1:8080/tudoku/
 ```
 
 `--find-examples` is a developer tool for the tutor's worked examples. It

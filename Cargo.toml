@@ -30,5 +30,7 @@ strip = true
 
 [profile.web]
 inherits = "release"
+# Keeps the wasm target_features section wasm-opt needs; trunk strips later.
+strip = false
 opt-level = "s"
 panic = "abort"
