@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
   <title>tudoku · sudoku with a tutor</title>
   <link data-trunk rel="rust" data-bin="tudoku-web" data-wasm-opt="s" data-cargo-profile-release="web">
   <!-- The font and its licence, served together under fonts/. -->
@@ -72,6 +73,7 @@
     .term:hover .tip, .term:focus-within .tip { display: block; }
     #still { display: none; }
     @media (max-width: 1000px) { #bar .title { display: none; } }
+    /* Once the Play link is live, hide the `git clone …` text or GitHub first and keep Android visible. */
     @media (max-width: 820px) { #bar .android { display: none; } }
 
     /* A narrow, short or touch screen: a column, and no game. */
@@ -94,7 +96,7 @@
     body.still .tip { display: block; position: static; order: 1; margin: 4px 0 8px; overflow-x: auto; max-width: 100%; }
     body.still .term button { order: 2; }
     body.still #still { display: block; max-width: 36em; margin: 0 auto; padding: 0 16px 24px; }
-    body.still #still img { width: 100%; height: auto; display: block; border-radius: 4px; }
+    body.still #still img { max-width: 100%; height: auto; display: block; border-radius: 4px; }
     body.still #still p { margin: 12px 0 0; }
     /* The game fills the window under the bar. Its font size is set
        by the page's code to fit at least 103×39 cells. */
@@ -150,7 +152,7 @@ cargo run --release</pre>
   </header>
   <div id="game"></div>
   <main id="still">
-    <img src="still.png" loading="lazy" alt="tudoku mid-game, with the tutor's hint showing">
+    <img src="still.png" width="1280" height="720" loading="lazy" alt="tudoku mid-game, with the tutor's hint showing">
     <p>The playable demo needs a computer with a keyboard and a wider window.</p>
   </main>
   <script>
@@ -161,7 +163,9 @@ cargo run --release</pre>
         clearTimeout(timer);
         timer = setTimeout(function () { b.textContent = label; }, 1500);
       }
-      b.addEventListener("click", function () {
+      b.addEventListener("click", function (e) {
+        // A mouse click would leave focus here, which keeps the commands open and the keys from the game.
+        if (e.detail > 0) b.blur();
         try {
           navigator.clipboard.writeText(document.getElementById("cmds").textContent).then(
             function () { say("copied"); },
