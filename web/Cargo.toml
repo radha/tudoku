@@ -1,0 +1,19 @@
+[package]
+name = "tudoku-web"
+version = "0.4.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tudoku = { path = ".." }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ratzilla = "0.3.1"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3.107", features = [
+    "Window", "Document", "Element", "HtmlElement", "KeyboardEvent",
+    "MediaQueryList", "FontFaceSet", "CssStyleDeclaration", "DomRect",
+    "WheelEvent", "MouseEvent", "Event", "EventTarget",
+] }
+console_error_panic_hook = "0.1"

@@ -4,7 +4,7 @@ version = "0.4.0"
 edition = "2024"
 
 [workspace]
-members = ["core"]
+members = ["core", "web"]
 
 [dependencies]
 tudoku-core = { path = "core" }
@@ -27,3 +27,8 @@ libc = "0.2.191"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+[profile.web]
+inherits = "release"
+opt-level = "s"
+panic = "abort"
