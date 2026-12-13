@@ -73,7 +73,8 @@ pub const SHUFFLE_TRIES: usize = 3;
 
 /// How many seeded shuffles a shipped puzzle must survive: the generator
 /// keeps a puzzle only if all of them suit, and a test checks the file
-/// against the first eighth of them (the seeds 0 to 7), to stay quick.
+/// against the first eighth of them (the seeds 0 to 7). That test runs on request:
+/// `cargo test -p tudoku-web -- --ignored`.
 pub const SURVIVED_SHUFFLES: u64 = 64;
 
 /// Whether `puzzle` still suits `t`'s own level under each of `shuffles`
