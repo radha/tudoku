@@ -1,6 +1,6 @@
 //! Mutable game state: values, notes, undo, timer, mistakes, tutor use.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +10,7 @@ use crate::sudoku::{
     ALL_DIGITS, Board, CELLS, col_of, idx, is_unique, is_valid_solution, parse_board, peers,
     row_of, solve_one,
 };
+use crate::time::Instant;
 use crate::tutor::NoteMode;
 
 /// Snapshot of one cell (plus auto-removed peer notes) for undo, or for

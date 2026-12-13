@@ -6,4 +6,5 @@ pub mod library;
 pub mod logic;
 pub mod store;
 pub mod sudoku;
+pub mod time;
 pub mod tutor;

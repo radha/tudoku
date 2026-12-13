@@ -8,12 +8,13 @@ use std::num::NonZero;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rand::Rng;
 
 use crate::logic::{self, Grade, Technique};
 use crate::sudoku::{self, Board, CELLS};
+use crate::time::Instant;
 
 /// Five difficulty levels, ordered easy -> zen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
