@@ -182,7 +182,9 @@ Esc.
 cargo test --workspace                   # solver, grader, generator + UI tests
 cargo run --release -- --offline-check   # deals 5 puzzles per level, checks them, reports median deal time
 cargo run --release -- --find-examples   # finds the tutor's worked examples still missing
-cd web && trunk serve   # the browser demo at http://127.0.0.1:8080/tudoku/
+# the browser demo needs `rustup target add wasm32-unknown-unknown` and trunk (`cargo install trunk`);
+# --release because a debug build deals much more slowly
+cd web && trunk serve --release   # the browser demo at http://127.0.0.1:8080/tudoku/
 ```
 
 `--find-examples` is a developer tool for the tutor's worked examples. It
