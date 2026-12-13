@@ -27,12 +27,10 @@ mod page {
     use tudoku::store::Store;
     use tudoku::ui::{self, Hit, MIN_H, MIN_W};
     use tudoku_web::{fit, keys};
-    use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+    use wasm_bindgen::{JsCast, closure::Closure};
     use wasm_bindgen_futures::JsFuture;
-    use web_sys::{Document, Element, HtmlElement, KeyboardEvent, WheelEvent, Window};
+    use web_sys::{Document, Element, HtmlElement, KeyboardEvent, WheelEvent};
 
-    /// The bar above the game, in CSS pixels: `#game` is `calc(100vh - 40px)` tall.
-    const BAR_PX: f64 = 40.0;
     /// The font size a cell is first measured at.
     const PROBE_PX: f64 = 100.0;
     /// The most font sizes `fit_game` tries before it shows the still view.
@@ -85,15 +83,14 @@ mod page {
             return;
         };
         let probe = (cell.w / PROBE_PX, cell.h / PROBE_PX);
-        fit_game(&window, &document, &body, &game, probe);
+        fit_game(&document, &body, &game, probe);
         // Sized again on every resize, and drawn on a new grid at the next frame.
         let resized = Rc::new(Cell::new(false));
         let on_resize = Closure::<dyn FnMut()>::new({
-            let (window, document, body, game) =
-                (window.clone(), document.clone(), body.clone(), game.clone());
+            let (document, body, game) = (document.clone(), body.clone(), game.clone());
             let resized = resized.clone();
             move || {
-                fit_game(&window, &document, &body, &game, probe);
+                fit_game(&document, &body, &game, probe);
                 resized.set(true);
             }
         });
@@ -109,8 +106,20 @@ mod page {
         }));
 
         let on_key = Closure::<dyn FnMut(KeyboardEvent)>::new({
-            let shared = shared.clone();
+            let (shared, body) = (shared.clone(), body.clone());
             move |e: KeyboardEvent| {
+                // Not while the still view shows, and not for the page's own links and
+                // buttons: Enter and Space press them.
+                if body.class_list().contains("still") {
+                    return;
+                }
+                let on_page = e
+                    .target()
+                    .and_then(|t| t.dyn_into::<Element>().ok())
+                    .is_some_and(|t| matches!(t.tag_name().as_str(), "A" | "BUTTON" | "INPUT"));
+                if on_page {
+                    return;
+                }
                 let Some((code, mods)) = keys::from_browser(
                     &e.key(),
                     e.ctrl_key(),
@@ -211,7 +220,10 @@ mod page {
         let mut terminal = terminal(&game, &shared);
         let mut search: Option<Search> = None;
         every_frame(move || {
-            if resized.replace(false) {
+            // The still view hides the game: it is paused and not drawn, and the grid is
+            // built again when the game comes back (`resized` stays set until then).
+            let still = body.class_list().contains("still");
+            if !still && resized.replace(false) {
                 terminal = self::terminal(&game, &shared);
             }
             let mut guard = shared.borrow_mut();
@@ -239,6 +251,10 @@ mod page {
                     s.app.practice_failed();
                 }
                 Some(Progress::Waiting) | None => {}
+            }
+            if still {
+                s.app.set_fits(false);
+                return;
             }
             terminal
                 .draw(|f| {
@@ -299,27 +315,25 @@ mod page {
         }
     }
 
-    /// Sets the game's font to the largest size at which `MIN_W`×`MIN_H` cells fit under
-    /// the bar, or shows the still view when they can't. `probe` is a cell's width and
+    /// Sets the game's font to the largest size at which `MIN_W`×`MIN_H` cells fit in
+    /// `#game`, or shows the still view when they can't. `probe` is a cell's width and
     /// height per pixel of font size, measured at `PROBE_PX`.
-    fn fit_game(
-        window: &Window,
-        document: &Document,
-        body: &HtmlElement,
-        game: &HtmlElement,
-        probe: (f64, f64),
-    ) {
-        let px = |v: Result<JsValue, JsValue>| v.ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let (w, h) = (px(window.inner_width()), px(window.inner_height()) - BAR_PX);
+    fn fit_game(document: &Document, body: &HtmlElement, game: &HtmlElement, probe: (f64, f64)) {
         let classes = body.class_list();
+        // `#game` laid out as it is without the still view; its height, under the bar,
+        // is the CSS's.
+        let _ = classes.remove_1("still");
+        let space = game.get_bounding_client_rect();
+        let (w, h) = (space.width(), space.height());
         let mut font = fit::font_px(w, h, probe.0, probe.1);
+        // The last size at which the grid fit, and its line height.
+        let mut fitted = None;
         for _ in 0..FIT_TRIES {
             // Whole 1/64 px, the steps the browser sizes fonts in.
             let Some(size) = font.map(|f| (f * 64.0).floor() / 64.0) else {
                 break;
             };
             let _ = game.style().set_property("font-size", &format!("{size}px"));
-            let _ = classes.remove_1("still");
             let Some(cell) = cell_size(document, game, None) else {
                 break;
             };
@@ -330,22 +344,27 @@ mod page {
                 font = fit::font_px(w, h, cell.w / size, cell.h / size);
                 continue;
             }
-            // The browser floors widths to 1/64 px, so at some sizes `2ch` is 1/64 px wider
-            // than two `1ch`, and a line with wide glyphs (０-９, 🎓) slides along until its
-            // backgrounds stop lining up with the lines around it: a step down will do.
+            fitted = Some((size, cell.h));
+            // At some sizes `2ch` measured 1/64 px wider than two `1ch`, and a line with
+            // wide glyphs (０-９, 🎓) drifted along until its backgrounds stopped lining
+            // up with the lines around it: a step down has been enough.
             if cell.w2 != 2.0 * cell.w {
                 font = Some(size - 1.0 / 64.0);
                 continue;
             }
-            // Every cell a line high, whichever font draws it: a fallback glyph's taller
-            // line (０-９, 🎓) then sits centred in its cell. The probe keeps measuring
-            // `normal`.
-            let _ = game
-                .style()
-                .set_property("line-height", &format!("{}px", cell.h));
-            return;
+            break;
         }
-        let _ = classes.add_1("still");
+        // Out of tries only because of that step down: the grid fit, so it stays.
+        let Some((size, line)) = fitted.filter(|_| font.is_some()) else {
+            let _ = classes.add_1("still");
+            return;
+        };
+        let style = game.style();
+        let _ = style.set_property("font-size", &format!("{size}px"));
+        // Every cell a line high, whichever font draws it: a fallback glyph's taller
+        // line (０-９, 🎓) then sits centred in its cell. The probe keeps measuring
+        // `normal`.
+        let _ = style.set_property("line-height", &format!("{line}px"));
     }
 
     /// A cell as the browser lays it out.

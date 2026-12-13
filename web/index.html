@@ -7,6 +7,7 @@
   <link data-trunk rel="rust" data-bin="tudoku-web" data-wasm-opt="s" data-cargo-profile-release="web">
   <!-- The font and its licence, served together under fonts/. -->
   <link data-trunk rel="copy-dir" href="fonts">
+  <link data-trunk rel="copy-file" href="still.png">
   <link rel="preload" href="fonts/DejaVuSansMono-subset.woff2" as="font" type="font/woff2" crossorigin>
   <style>
     /* DejaVu Sans Mono, cut down to what the game draws (see subset-font.sh).
@@ -15,15 +16,91 @@
       font-family: TudokuMono;
       src: url("fonts/DejaVuSansMono-subset.woff2") format("woff2");
     }
+    :root { --bar: 40px; } /* the bar's height; the page's code reads #game's */
     html, body {
       margin: 0;
       overflow: hidden;
       background: rgb(13, 15, 22); /* the game's BG */
+      color: rgb(200, 205, 215);
+      font: 13px/1.4 system-ui, sans-serif;
     }
-    /* The game fills the window under the bar's 40 px. Its font size is set
+    a { color: rgb(120, 180, 240); }
+    /* The still view scrolls, on a phone. */
+    html:has(body.still) { overflow: auto; }
+    body.still { overflow: visible; }
+
+    /* The bar: one line, never wrapped; what doesn't fit is left out. */
+    #bar {
+      box-sizing: border-box;
+      height: var(--bar);
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      padding: 0 12px;
+      white-space: nowrap;
+      overflow: visible;
+      border-bottom: 1px solid rgb(40, 44, 58);
+    }
+    #bar .title { font-weight: 600; }
+    #bar .github { margin-left: auto; }
+    #bar .rest { flex: 1; display: flex; align-items: center; gap: 18px; min-width: 0; }
+    .term { position: relative; align-self: stretch; display: flex; align-items: center; gap: 8px; }
+    code, pre { font-family: TudokuMono, monospace; }
+    button {
+      font: inherit;
+      color: inherit;
+      background: rgb(30, 34, 48);
+      border: 1px solid rgb(70, 76, 96);
+      border-radius: 4px;
+      padding: 2px 10px;
+      cursor: pointer;
+    }
+    button:focus-visible, a:focus-visible { outline: 2px solid rgb(120, 180, 240); }
+    /* The three commands: shown on hover or focus in the bar, always in the column. */
+    .tip {
+      display: none;
+      position: absolute;
+      top: 100%;
+      left: 0;
+      z-index: 10;
+      padding: 8px 12px;
+      background: rgb(30, 34, 48);
+      border: 1px solid rgb(70, 76, 96);
+      border-radius: 4px;
+    }
+    .tip pre { margin: 0 0 6px; }
+    .term:hover .tip, .term:focus-within .tip { display: block; }
+    #still { display: none; }
+    @media (max-width: 1000px) { #bar .title { display: none; } }
+    @media (max-width: 820px) { #bar .android { display: none; } }
+
+    /* A narrow, short or touch screen: a column, and no game. */
+    body.still #game { display: none; }
+    body.still #bar {
+      height: auto;
+      display: block;
+      white-space: normal;
+      max-width: 36em;
+      margin: 0 auto;
+      padding: 16px;
+      border: 0;
+    }
+    body.still #bar .title { display: block; font-size: 18px; margin-bottom: 12px; }
+    body.still #bar .rest { display: block; }
+    body.still #bar .rest > * { display: block; margin: 0 0 10px; }
+    body.still #bar .rest > .github { margin-left: 0; }
+    body.still #bar .rest > .term { display: flex; flex-direction: column; align-items: flex-start; }
+    body.still .term > code { display: none; }
+    body.still .tip { display: block; position: static; order: 1; margin: 4px 0 8px; overflow-x: auto; max-width: 100%; }
+    body.still .term button { order: 2; }
+    body.still #still { display: block; max-width: 36em; margin: 0 auto; padding: 0 16px 24px; }
+    body.still #still img { width: 100%; height: auto; display: block; border-radius: 4px; }
+    body.still #still p { margin: 12px 0 0; }
+    /* The game fills the window under the bar. Its font size is set
        by the page's code to fit at least 103×39 cells. */
     #game {
-      height: calc(100vh - 40px);
+      height: calc(100vh - var(--bar));
+      user-select: none;
       overflow: hidden;
       background: rgb(13, 15, 22);
       font-family: TudokuMono, monospace;
@@ -50,6 +127,48 @@
   </style>
 </head>
 <body>
+  <header id="bar">
+    <span class="title">tudoku · sudoku with a tutor</span>
+    <span class="rest">
+      <span>Like it?</span>
+      <!-- The Android slot: label and link go together. When Gridsage is live, make it
+           <a href="https://play.google.com/store/apps/details?id=io.github.radha.gridsage">.
+           https://play.google.com/store/apps/details?id=io.github.radha.gridsage -->
+      <span class="android">Android: Gridsage: coming soon to Google Play</span>
+      <span class="term">
+        Terminal: <code>git clone …</code>
+        <button id="copy" type="button" title="git clone https://github.com/radha/tudoku&#10;cd tudoku&#10;cargo run --release&#10;needs Rust: rustup.rs">copy</button>
+        <span class="tip">
+<pre id="cmds">git clone https://github.com/radha/tudoku
+cd tudoku
+cargo run --release</pre>
+          needs Rust: <a href="https://rustup.rs">rustup.rs</a>
+        </span>
+      </span>
+      <a class="github" href="https://github.com/radha/tudoku">GitHub</a>
+    </span>
+  </header>
   <div id="game"></div>
+  <main id="still">
+    <img src="still.png" loading="lazy" alt="tudoku mid-game, with the tutor's hint showing">
+    <p>The playable demo needs a computer with a keyboard and a wider window.</p>
+  </main>
+  <script>
+    (function () {
+      var b = document.getElementById("copy"), label = b.textContent, timer;
+      function say(s) {
+        b.textContent = s;
+        clearTimeout(timer);
+        timer = setTimeout(function () { b.textContent = label; }, 1500);
+      }
+      b.addEventListener("click", function () {
+        try {
+          navigator.clipboard.writeText(document.getElementById("cmds").textContent).then(
+            function () { say("copied"); },
+            function () { say("couldn't copy"); });
+        } catch (e) { say("couldn't copy"); }
+      });
+    })();
+  </script>
 </body>
 </html>
