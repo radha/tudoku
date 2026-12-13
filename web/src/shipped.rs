@@ -305,6 +305,7 @@ mod tests {
     /// suits 63% of the time or less (Death Blossom #6 did) escapes 8 in
     /// a row under 4% of the time.
     #[test]
+    #[ignore = "slow in a debug build (~16 s): cargo test -p tudoku-web -- --ignored"]
     fn every_shipped_puzzle_suits_under_its_shuffles() {
         const SHUFFLES: u64 = SURVIVED_SHUFFLES / 8;
         for t in STRATEGIES {
