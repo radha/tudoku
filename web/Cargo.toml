@@ -15,7 +15,7 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3.107", features = [
     "Window", "Document", "Element", "HtmlElement", "KeyboardEvent",
     "MediaQueryList", "FontFaceSet", "CssStyleDeclaration", "DomRect",
-    "WheelEvent", "MouseEvent", "Event", "EventTarget", "DomTokenList", "AddEventListenerOptions",
+    "WheelEvent", "MouseEvent", "Event", "EventTarget", "DomTokenList", "AddEventListenerOptions", "Selection",
 ] }
 console_error_panic_hook = "0.1"
 

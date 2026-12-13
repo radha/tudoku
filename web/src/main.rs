@@ -114,9 +114,18 @@ mod page {
             let (shared, body) = (shared.clone(), body.clone());
             move |e: KeyboardEvent| {
                 // Not while the still view shows, and not for the page's own links and
-                // buttons: Enter and Space press them.
+                // buttons' own keys: Enter and Space press them.
                 if body.class_list().contains("still") {
                     return;
+                }
+                // Ctrl+C on selected page text copies it; the game's Quit is for no selection.
+                if e.ctrl_key() {
+                    let selected = web_sys::window()
+                        .and_then(|w| w.get_selection().ok().flatten())
+                        .is_some_and(|sel| !sel.is_collapsed());
+                    if selected {
+                        return;
+                    }
                 }
                 let on_page = e
                     .target()
