@@ -4,9 +4,13 @@
 //! by the human-style solver in `logic`. Every puzzle has exactly one
 //! solution and can be finished by logic alone — no guessing, ever.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::num::NonZero;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, mpsc};
+#[cfg(not(target_arch = "wasm32"))]
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -176,6 +180,7 @@ fn try_practice<R: Rng>(t: Technique, wide: bool, rng: &mut R) -> Option<Deal> {
     attempt(level, ceiling, rng).filter(|d| d.grade.uses(t))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Deal a puzzle for practising `t` on this thread: one that suits `t` at
 /// its own level until `widen_at`, at any level after. `None` once `stop`
 /// is set, which is looked at before every attempt.
@@ -193,6 +198,7 @@ pub fn practice<R: Rng>(
     None
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A search for a puzzle to practise one technique, on every core. The
 /// first worker to find one hands it over and stops the rest. A worker
 /// that panics just drops out; the search fails only once none is left.
@@ -217,6 +223,7 @@ pub enum Progress {
     Failed,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Search {
     /// Start searching for a puzzle that suits `t`: one worker per core,
     /// all widening together `WIDEN_AFTER` from now.
@@ -279,6 +286,7 @@ impl Search {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Search {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -289,11 +297,62 @@ impl Drop for Search {
     }
 }
 
+/// How long one `SlicedSearch::poll` works before giving the page back.
+#[cfg(any(target_arch = "wasm32", test))]
+pub const SLICE: Duration = Duration::from_millis(8);
+
+/// The same search without threads, for the browser: each `poll` works for
+/// about `SLICE`, then hands control back. It widens `WIDEN_AFTER` after it
+/// started, as the threaded search does, and never fails.
+#[cfg(any(target_arch = "wasm32", test))]
+pub struct SlicedSearch {
+    technique: Technique,
+    widen_at: Instant,
+    slice: Duration,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl SlicedSearch {
+    /// Start searching for a puzzle that suits `t`.
+    pub fn start(t: Technique) -> SlicedSearch {
+        SlicedSearch {
+            technique: t,
+            widen_at: Instant::now() + WIDEN_AFTER,
+            slice: SLICE,
+        }
+    }
+
+    /// The technique this search is for.
+    pub fn technique(&self) -> Technique {
+        self.technique
+    }
+
+    /// Search for about one slice (one attempt past it, at most). `Found`
+    /// when an attempt suits, else `Waiting`; never `Failed`.
+    pub fn poll(&self) -> Progress {
+        let mut rng = rand::rng();
+        let end = Instant::now() + self.slice;
+        loop {
+            let wide = Instant::now() >= self.widen_at;
+            if let Some(deal) = try_practice(self.technique, wide, &mut rng) {
+                return Progress::Found(deal);
+            }
+            if Instant::now() >= end {
+                return Progress::Waiting;
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use SlicedSearch as Search;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
+    #[cfg(not(target_arch = "wasm32"))]
     use std::sync::atomic::AtomicUsize;
 
     #[test]
@@ -366,10 +425,12 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn far() -> Instant {
         Instant::now() + Duration::from_secs(3600)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_practice_deal_uses_the_strategy_at_its_level() {
         let mut rng = StdRng::seed_from_u64(8);
@@ -385,6 +446,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_wide_practice_deal_may_come_from_a_harder_level() {
         // Widened from the start. Most X-Wing puzzles at any level are
@@ -399,6 +461,7 @@ mod tests {
         assert!(harder);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_practice_deal_gives_up_when_told_to_stop() {
         let stop = AtomicBool::new(true);
@@ -406,6 +469,7 @@ mod tests {
         assert!(practice(Technique::SueDeCoq, &mut rng, far(), &stop).is_none());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     /// Poll `search` until it has found a puzzle or failed.
     fn outcome(search: &Search) -> Progress {
         let started = Instant::now();
@@ -419,6 +483,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_search_finds_a_puzzle_on_its_own() {
         let search = Search::start(Technique::HiddenSingle);
@@ -429,6 +494,7 @@ mod tests {
         assert!(d.grade.uses(Technique::HiddenSingle));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_search_carries_on_when_a_worker_panics() {
         // The first attempt to start panics; the other workers go on.
@@ -440,6 +506,7 @@ mod tests {
         assert!(matches!(outcome(&search), Progress::Found(_)));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_search_fails_when_every_worker_dies() {
         let search = Search::start_with(Technique::HiddenSingle, 3, |_, _, _| -> Option<Deal> {
@@ -448,6 +515,7 @@ mod tests {
         assert!(matches!(outcome(&search), Progress::Failed));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_search_with_no_workers_fails_at_once() {
         // As when no worker thread could be started at all.
@@ -457,6 +525,7 @@ mod tests {
         assert!(matches!(search.poll(), Progress::Failed));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn dropping_a_search_stops_its_workers() {
         let search = Search::start(Technique::SueDeCoq);
@@ -464,6 +533,33 @@ mod tests {
         let started = Instant::now();
         drop(search); // joins every worker
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_sliced_search_finds_a_common_strategy() {
+        let search = SlicedSearch::start(Technique::HiddenSingle);
+        assert_eq!(search.technique(), Technique::HiddenSingle);
+        let found = (0..10_000).find_map(|_| match search.poll() {
+            Progress::Found(d) => Some(d),
+            Progress::Waiting => None,
+            Progress::Failed => panic!("a sliced search never fails"),
+        });
+        assert!(
+            found
+                .expect("found within 10,000 slices")
+                .grade
+                .uses(Technique::HiddenSingle)
+        );
+    }
+
+    #[test]
+    fn a_sliced_poll_gives_the_page_back_soon() {
+        // Sue de Coq is rare: one poll almost always ends on the clock.
+        let search = SlicedSearch::start(Technique::SueDeCoq);
+        let started = std::time::Instant::now();
+        let _ = search.poll();
+        // One slice plus at most one unoptimised attempt.
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     /// FNV-1a over `bytes`, from `h`: stable across toolchains, unlike
