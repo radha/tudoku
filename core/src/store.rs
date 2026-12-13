@@ -141,6 +141,42 @@ enum Stored<T> {
 /// silently keeps nothing.
 pub struct Store {
     dir: Option<PathBuf>,
+    /// A key-value backend used instead of files: the browser's
+    /// `localStorage`.
+    #[cfg(any(target_arch = "wasm32", test))]
+    shelf: Option<Box<dyn Shelf>>,
+}
+
+/// A key-value place to keep saves where there are no files. Keys are
+/// `tudoku/` plus the file name.
+#[cfg(any(target_arch = "wasm32", test))]
+pub trait Shelf {
+    fn get(&self, key: &str) -> io::Result<Option<String>>;
+    fn set(&self, key: &str, value: &str) -> io::Result<()>;
+    fn remove(&self, key: &str) -> io::Result<()>;
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Shelf for web_sys::Storage {
+    fn get(&self, key: &str) -> io::Result<Option<String>> {
+        self.get_item(key)
+            .map_err(|e| io::Error::other(format!("{e:?}")))
+    }
+
+    fn set(&self, key: &str, value: &str) -> io::Result<()> {
+        self.set_item(key, value)
+            .map_err(|e| io::Error::other(format!("{e:?}")))
+    }
+
+    fn remove(&self, key: &str) -> io::Result<()> {
+        self.remove_item(key)
+            .map_err(|e| io::Error::other(format!("{e:?}")))
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn shelf_key(file: &str) -> String {
+    format!("tudoku/{file}")
 }
 
 impl Store {
@@ -148,18 +184,48 @@ impl Store {
     pub fn open_default() -> Self {
         Self {
             dir: dirs::data_dir().map(|d| d.join("tudoku")),
+            #[cfg(any(target_arch = "wasm32", test))]
+            shelf: None,
         }
     }
 
     pub fn at(dir: &Path) -> Self {
         Self {
             dir: Some(dir.to_path_buf()),
+            #[cfg(any(target_arch = "wasm32", test))]
+            shelf: None,
+        }
+    }
+
+    /// A store that keeps its files on `shelf`.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn on_shelf(shelf: Box<dyn Shelf>) -> Self {
+        Self {
+            dir: None,
+            shelf: Some(shelf),
+        }
+    }
+
+    /// The browser's `localStorage`, or a store that keeps nothing when
+    /// there is none (storage disabled, some private modes).
+    #[cfg(target_arch = "wasm32")]
+    pub fn browser() -> Self {
+        match web_sys::window().map(|w| w.local_storage()) {
+            Some(Ok(Some(storage))) => Self::on_shelf(Box::new(storage)),
+            _ => Self {
+                dir: None,
+                shelf: None,
+            },
         }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn none() -> Self {
-        Self { dir: None }
+        Self {
+            dir: None,
+            #[cfg(any(target_arch = "wasm32", test))]
+            shelf: None,
+        }
     }
 
     fn path(&self, file: &str) -> Option<PathBuf> {
@@ -168,6 +234,13 @@ impl Store {
 
     /// Read and parse `file`. `Err` means it couldn't be read at all.
     fn read<T: for<'de> Deserialize<'de>>(&self, file: &str) -> io::Result<Stored<T>> {
+        #[cfg(any(target_arch = "wasm32", test))]
+        if let Some(shelf) = &self.shelf {
+            return Ok(match shelf.get(&shelf_key(file))? {
+                None => Stored::Missing,
+                Some(text) => serde_json::from_str(&text).map_or(Stored::Damaged, Stored::Fine),
+            });
+        }
         let Some(path) = self.path(file) else {
             return Ok(Stored::Missing);
         };
@@ -180,6 +253,11 @@ impl Store {
     }
 
     fn write<T: Serialize>(&self, file: &str, value: &T, durable: bool) -> io::Result<()> {
+        #[cfg(any(target_arch = "wasm32", test))]
+        if let Some(shelf) = &self.shelf {
+            let json = serde_json::to_string(value).map_err(io::Error::other)?;
+            return shelf.set(&shelf_key(file), &json);
+        }
         let Some(path) = self.path(file) else {
             return Ok(());
         };
@@ -190,6 +268,25 @@ impl Store {
     /// Move a file we can't use out of the way, keeping it for whoever
     /// wants to look, and never over an earlier one.
     fn set_aside(&self, file: &str) {
+        #[cfg(any(target_arch = "wasm32", test))]
+        if let Some(shelf) = &self.shelf {
+            let key = shelf_key(file);
+            let Ok(Some(text)) = shelf.get(&key) else {
+                return;
+            };
+            let free = (1..100)
+                .map(|n| match n {
+                    1 => format!("{key}.damaged"),
+                    n => format!("{key}.damaged-{n}"),
+                })
+                .find(|k| matches!(shelf.get(k), Ok(None)));
+            if let Some(to) = free
+                && shelf.set(&to, &text).is_ok()
+            {
+                let _ = shelf.remove(&key);
+            }
+            return;
+        }
         let Some(path) = self.path(file) else { return };
         let free = (1..100)
             .map(|n| match n {
@@ -224,6 +321,10 @@ impl Store {
     }
 
     pub fn clear_game(&self) -> io::Result<()> {
+        #[cfg(any(target_arch = "wasm32", test))]
+        if let Some(shelf) = &self.shelf {
+            return shelf.remove(&shelf_key(GAME_FILE));
+        }
         match self.path(GAME_FILE).map(fs::remove_file) {
             Some(Err(e)) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -237,7 +338,11 @@ impl Store {
     /// tudoku wrote, is an error, so nobody writes over records they never
     /// saw.
     pub fn load_stats(&self) -> io::Result<Option<Stats>> {
-        if self.dir.is_none() {
+        #[cfg(any(target_arch = "wasm32", test))]
+        let on_shelf = self.shelf.is_some();
+        #[cfg(not(any(target_arch = "wasm32", test)))]
+        let on_shelf = false;
+        if self.dir.is_none() && !on_shelf {
             return Ok(None);
         }
         Ok(Some(match self.read::<StatsFile>(STATS_FILE)? {
@@ -300,6 +405,107 @@ mod tests {
     fn game() -> Game {
         let (p, s) = test_board();
         Game::new(Difficulty::Hard, p, s)
+    }
+
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone, Default)]
+    struct MemShelf {
+        items: Rc<RefCell<BTreeMap<String, String>>>,
+        full: bool,
+    }
+
+    impl Shelf for MemShelf {
+        fn get(&self, key: &str) -> io::Result<Option<String>> {
+            Ok(self.items.borrow().get(key).cloned())
+        }
+        fn set(&self, key: &str, value: &str) -> io::Result<()> {
+            if self.full {
+                return Err(io::Error::other("quota exceeded"));
+            }
+            self.items.borrow_mut().insert(key.into(), value.into());
+            Ok(())
+        }
+        fn remove(&self, key: &str) -> io::Result<()> {
+            self.items.borrow_mut().remove(key);
+            Ok(())
+        }
+    }
+
+    fn shelf_store(shelf: &MemShelf) -> Store {
+        Store::on_shelf(Box::new(shelf.clone()))
+    }
+
+    #[test]
+    fn a_shelf_store_keeps_the_game_and_stats() {
+        let shelf = MemShelf::default();
+        let store = shelf_store(&shelf);
+        let g = game();
+        store.save_game(&g).unwrap();
+        let mut stats = Stats::default();
+        stats.levels.insert(
+            Difficulty::Hard,
+            LevelStats {
+                solved: 2,
+                ..LevelStats::default()
+            },
+        );
+        store.save_stats(&stats).unwrap();
+        let keys: Vec<String> = shelf.items.borrow().keys().cloned().collect();
+        assert_eq!(keys, ["tudoku/game.json", "tudoku/stats.json"]);
+        assert!(store.load_game().is_some());
+        let back = store.load_stats().unwrap().unwrap();
+        assert_eq!(back.levels[&Difficulty::Hard].solved, 2);
+    }
+
+    #[test]
+    fn a_damaged_shelf_game_is_set_aside_not_trusted() {
+        let shelf = MemShelf::default();
+        let store = shelf_store(&shelf);
+        shelf.set("tudoku/game.json", "{").unwrap();
+        assert!(store.load_game().is_none());
+        assert_eq!(
+            shelf.get("tudoku/game.json.damaged").unwrap().as_deref(),
+            Some("{")
+        );
+        assert_eq!(shelf.get("tudoku/game.json").unwrap(), None);
+        shelf.set("tudoku/game.json", "{{").unwrap();
+        assert!(store.load_game().is_none());
+        assert_eq!(
+            shelf.get("tudoku/game.json.damaged-2").unwrap().as_deref(),
+            Some("{{")
+        );
+        assert_eq!(
+            shelf.get("tudoku/game.json.damaged").unwrap().as_deref(),
+            Some("{")
+        );
+        assert_eq!(shelf.get("tudoku/game.json").unwrap(), None);
+    }
+
+    #[test]
+    fn clearing_a_shelf_game_removes_it() {
+        let shelf = MemShelf::default();
+        let store = shelf_store(&shelf);
+        store.save_game(&game()).unwrap();
+        store.clear_game().unwrap();
+        assert_eq!(shelf.get("tudoku/game.json").unwrap(), None);
+        assert!(store.load_game().is_none());
+    }
+
+    #[test]
+    fn an_empty_shelf_has_empty_stats() {
+        let store = shelf_store(&MemShelf::default());
+        assert_eq!(store.load_stats().unwrap(), Some(Stats::default()));
+    }
+
+    #[test]
+    fn a_full_shelf_reports_the_error() {
+        let store = shelf_store(&MemShelf {
+            full: true,
+            ..MemShelf::default()
+        });
+        assert!(store.save_game(&game()).is_err());
     }
 
     #[cfg(unix)]
