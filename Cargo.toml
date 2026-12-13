@@ -8,15 +8,18 @@ members = ["core"]
 
 [dependencies]
 tudoku-core = { path = "core" }
-ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
-crossterm = "0.29"
+ratatui = { version = "0.30", default-features = false }
 rand = "0.10.5"
 
 [dev-dependencies]
 tudoku-core = { path = "core", features = ["test-support"] }
 tempfile = "3.27.0"
 
-[target."cfg(unix)".dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+crossterm = "0.29"
+
+[target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
 signal-hook = "0.3"
 libc = "0.2.191"
 

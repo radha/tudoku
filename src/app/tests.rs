@@ -1,4 +1,5 @@
 use super::*;
+use crate::drive::wheel_action;
 use crate::logic::{Effect, Grid, Step};
 use crate::store::Store;
 use crate::sudoku::{Board, CELLS, idx, parse_board, solve_one, test_board};
@@ -1779,7 +1780,7 @@ fn the_wheel_over_the_lesson_scrolls_it() {
         .chars()
         .position(|c| c == 'P');
     let (x, y) = (x.unwrap() as u16, y as u16);
-    let wheel = |up| crate::wheel_action(drawn.wheel, x, y, up);
+    let wheel = |up| wheel_action(drawn.wheel, x, y, up);
     let Some(Action::ScrollLesson(Scroll::Rows(n))) = wheel(false) else {
         panic!("{:?}", wheel(false))
     };
@@ -1792,9 +1793,9 @@ fn the_wheel_over_the_lesson_scrolls_it() {
     // Over the example board it does nothing, and nothing anywhere on
     // a screen too small to draw the lesson.
     let top = screen.lines().position(|l| l.contains('┏')).unwrap() as u16;
-    assert_eq!(crate::wheel_action(drawn.wheel, 10, top + 5, false), None);
+    assert_eq!(wheel_action(drawn.wheel, 10, top + 5, false), None);
     let small = render_at(&app, ui::MIN_W - 1, ui::MIN_H).1.wheel;
-    assert_eq!(crate::wheel_action(small, x, y, false), None);
+    assert_eq!(wheel_action(small, x, y, false), None);
     // Under Help, the steps stay put.
     app.apply(Action::OpenHelp);
     app.apply(wheel(false).unwrap());
@@ -1846,9 +1847,9 @@ fn page_keys_scroll_show_me_no_further_than_it_goes() {
         .chars()
         .position(|c| c == '↓');
     let (x, y) = (x.unwrap() as u16, y as u16);
-    app.apply(crate::wheel_action(drawn.wheel, x, y, false).unwrap());
+    app.apply(wheel_action(drawn.wheel, x, y, false).unwrap());
     assert_eq!(app.lesson_scroll, 3);
-    app.apply(crate::wheel_action(drawn.wheel, x, y, true).unwrap());
+    app.apply(wheel_action(drawn.wheel, x, y, true).unwrap());
     assert_eq!(app.lesson_scroll, 0);
 
     // A step that shows whole has nothing to scroll.

@@ -4,11 +4,7 @@
 //! the number pad, and the action buttons. All puzzles are generated
 //! locally; there is no network access at any point.
 
-mod app;
-mod keys;
-mod ui;
-
-use tudoku_core::{deal, game, library, logic, store, sudoku, tutor};
+use tudoku::{app, deal, drive, game, keys, logic, store, sudoku, tutor, ui};
 
 use std::io::{self, BufWriter, IsTerminal, StdoutLock};
 use std::sync::Arc;
@@ -26,14 +22,11 @@ use crossterm::{
     style::Print,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use ratatui::{
-    Terminal,
-    backend::CrosstermBackend,
-    layout::{Position, Rect},
-};
+use ratatui::{Terminal, backend::CrosstermBackend};
 
-use crate::app::{Action, App, Scroll};
+use crate::app::App;
 use crate::deal::Difficulty;
+use crate::drive::{SearchChange, search_change, wheel_action};
 use crate::game::Game;
 use crate::logic::Technique;
 use crate::store::Store;
@@ -392,18 +385,6 @@ fn event_loop(
     Ok(())
 }
 
-/// Rows a notch of the mouse wheel scrolls a lesson's steps, or a step.
-const WHEEL_ROWS: i8 = 3;
-
-/// What a notch of the wheel at `(x, y)`, up or down, does: it scrolls
-/// the pane the last frame drew as the one that scrolls (`wheel`) when it
-/// is over it, and does nothing anywhere else, not even redraw.
-fn wheel_action(wheel: Option<Rect>, x: u16, y: u16, up: bool) -> Option<Action> {
-    let over = wheel.is_some_and(|pane| pane.contains(Position { x, y }));
-    let rows = if up { -WHEEL_ROWS } else { WHEEL_ROWS };
-    over.then_some(Action::ScrollLesson(Scroll::Rows(rows)))
-}
-
 /// The longest the loop sleeps: the stop flag (set by a signal) is only
 /// looked at when `poll` returns, and the autosave wants a look-in.
 const MAX_WAIT: Duration = Duration::from_secs(1);
@@ -411,26 +392,6 @@ const MAX_WAIT: Duration = Duration::from_secs(1);
 /// The longest the loop sleeps while a practice search runs, so a puzzle
 /// it finds is on screen soon after.
 const SEARCH_POLL: Duration = Duration::from_millis(50);
-
-/// What to do with the practice search to match what the app wants.
-#[derive(Debug, PartialEq, Eq)]
-enum SearchChange {
-    Keep,
-    Start(Technique),
-    Stop,
-}
-
-/// How to bring the practice search running for `running` in line with
-/// the app wanting one for `wanted`: start one for a technique wanted and
-/// not already searched for (replacing any other), stop one nobody wants.
-fn search_change(wanted: Option<Technique>, running: Option<Technique>) -> SearchChange {
-    match (wanted, running) {
-        (Some(t), Some(r)) if t == r => SearchChange::Keep,
-        (Some(t), _) => SearchChange::Start(t),
-        (None, Some(_)) => SearchChange::Stop,
-        (None, None) => SearchChange::Keep,
-    }
-}
 
 /// The time-dependent parts of the screen as last drawn.
 #[derive(Default, PartialEq)]
@@ -638,26 +599,6 @@ mod tests {
         ];
         for (code, mods, want) in cases {
             assert_eq!(key_from(code, mods), want, "{code:?} {mods:?}");
-        }
-    }
-
-    #[test]
-    fn the_search_follows_the_request() {
-        use SearchChange::{Keep, Start, Stop};
-        use Technique::{Crane, XWing};
-        let cases = [
-            ((None, None), Keep),
-            ((Some(XWing), None), Start(XWing)),
-            ((Some(XWing), Some(XWing)), Keep),
-            ((Some(Crane), Some(XWing)), Start(Crane)),
-            ((None, Some(XWing)), Stop),
-        ];
-        for ((wanted, running), change) in cases {
-            assert_eq!(
-                search_change(wanted, running),
-                change,
-                "{wanted:?} {running:?}"
-            );
         }
     }
 

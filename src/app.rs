@@ -14,7 +14,7 @@
 //! play, so the board keys keep working while it is open.
 
 use std::io;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::deal::{Deal, Difficulty, level_of};
 use crate::game::Game;
@@ -23,6 +23,7 @@ use crate::library::{self, Library};
 use crate::logic::Technique;
 use crate::store::{Stats, Store};
 use crate::sudoku::{col_of, row_of};
+use crate::time::Instant;
 use crate::tutor::{self, Advice, NoteMode, rules};
 use crate::ui::{
     self,
@@ -550,7 +551,7 @@ impl App {
     /// The technique whose worked example is on screen, if one is, and
     /// the example's stage: the tutor's while it explains, or the library
     /// lesson's.
-    pub(crate) fn lesson_shown(&self) -> Option<(Technique, u8)> {
+    pub fn lesson_shown(&self) -> Option<(Technique, u8)> {
         match (&self.tutor, self.library) {
             (
                 Some(Tutor {
