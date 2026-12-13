@@ -1,4 +1,4 @@
-//! The browser build of tudoku: pure helpers for sizing and keys, plus the wasm entry point.
+//! The browser page's crate: sizing and key helpers that build on every target.
 
 pub mod fit;
 pub mod keys;

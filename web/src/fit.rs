@@ -74,8 +74,10 @@ mod tests {
 
     #[test]
     fn cells_are_capped_in_height_too() {
-        let f = font_px(5000.0, 5000.0, 0.6, 1.14).unwrap();
-        assert!(1.14 * f <= 24.0 + 1e-9);
+        // The width cap would allow f = 20; the height cap allows only 24 / 1.5 = 16.
+        let f = font_px(2560.0, 1400.0, 0.6, 1.5).unwrap();
+        assert!((1.5 * f - 24.0).abs() < 1e-9);
+        assert!(0.6 * f < 12.0);
     }
 
     #[test]
