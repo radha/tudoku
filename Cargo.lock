@@ -1132,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "tudoku"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "crossterm",
  "libc",
@@ -1145,7 +1145,7 @@ dependencies = [
 
 [[package]]
 name = "tudoku-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dirs",
  "getrandom",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "tudoku-web"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "console_error_panic_hook",
  "rand",
