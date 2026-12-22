@@ -1,12 +1,26 @@
 //! The tutor's wording, free of any screen's styling.
 
-use crate::logic::{Effect, Role, Step, digit_list, rc};
+use crate::logic::{Effect, Role, Step, cell_list, digit_list, rc};
 use crate::tutor::lessons::Lesson;
 
 pub const PAIR_MARKS: &str = "Going by placed digits — your notes aren't filled in yet.";
 pub const TRY_FIRST: &str = "Try first.";
 pub const TRY_FIRST_DETAIL: &str = "Note every digit that still fits in each empty cell, then look again: \
      most strategies need the full set of candidates.";
+/// What to try first: note the named `cells`, or every empty cell when
+/// none are named.
+pub fn try_first(cells: &[usize]) -> String {
+    let (have, there) = match cells {
+        [] => return TRY_FIRST_DETAIL.to_string(),
+        [_] => ("has", "there"),
+        _ => ("have", "in each"),
+    };
+    format!(
+        "{} {have} no notes yet. Note every digit that still fits {there}, then look again.",
+        cell_list(cells)
+    )
+}
+
 pub const TRY_FIRST_COST: &str = "Naming one costs the puzzle its best time.";
 pub const STUCK: &str = "Nothing in my book applies here.";
 
@@ -148,6 +162,20 @@ mod tests {
             wrong_notes(idx(3, 4)),
             "Your notes in r4c5 cross out something that still fits."
         );
+    }
+
+    #[test]
+    fn try_first_names_the_cells_it_is_given() {
+        assert_eq!(
+            try_first(&[idx(5, 5)]),
+            "r6c6 has no notes yet. Note every digit that still fits there, then look again."
+        );
+        assert_eq!(
+            try_first(&[idx(5, 5), idx(6, 0), idx(6, 1)]),
+            "r6c6, r7c1 and r7c2 have no notes yet. \
+             Note every digit that still fits in each, then look again."
+        );
+        assert_eq!(try_first(&[]), TRY_FIRST_DETAIL);
     }
 
     #[test]

@@ -63,7 +63,8 @@ kept beside it as `*.damaged` rather than overwritten.
 
 Stuck? Press `t`. If some empty cell has no notes yet, the tutor first
 asks you to try on your own: note every digit that still fits, then look
-again. That costs nothing. Press `t` again (or straight away, once your
+again. When only one to three cells are left without notes, it names them
+and selects the first. That costs nothing. Press `t` again (or straight away, once your
 notes are full) and it reads your board and names the easiest
 strategy that makes progress, and only its name ("Look for HIDDEN
 SINGLE"), so you can still find it yourself. The board stays in play

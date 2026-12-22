@@ -559,6 +559,34 @@ fn full_notes_go_straight_to_the_nudge() {
 }
 
 #[test]
+fn try_first_selects_the_first_of_a_few_cells_without_notes() {
+    let mut app = app_with_game(Difficulty::Easy);
+    let g = app.game.as_mut().unwrap();
+    let empty: Vec<usize> = (0..CELLS).filter(|&i| g.values[i] == 0).collect();
+    for &i in &empty {
+        g.notes[i] = crate::sudoku::candidates_mask(&g.values, i);
+    }
+    g.set_selected(0, 0);
+    let (first, last) = (empty[10], empty[20]);
+    g.notes[first] = 0;
+    g.notes[last] = 0;
+    key(&mut app, KeyCode::Char('t'));
+    assert_eq!(stage(&app), Some(TutorStage::TryFirst));
+    let g = app.game.as_ref().unwrap();
+    assert_eq!(g.selected_idx(), first);
+    assert_eq!(g.tutor_used, 0, "it names no strategy");
+}
+
+#[test]
+fn try_first_leaves_the_selection_when_many_cells_have_no_notes() {
+    let mut app = app_with_game(Difficulty::Easy);
+    app.game.as_mut().unwrap().set_selected(8, 8);
+    key(&mut app, KeyCode::Char('t'));
+    assert_eq!(stage(&app), Some(TutorStage::TryFirst));
+    assert_eq!(app.game.as_ref().unwrap().selected, (8, 8));
+}
+
+#[test]
 fn a_wrong_digit_is_named_without_trying_first() {
     let mut app = app_with_game(Difficulty::Easy);
     key(&mut app, KeyCode::Char('9')); // (0,2) is 4

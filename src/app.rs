@@ -147,8 +147,8 @@ pub enum Scroll {
 /// How far the tutor has gone with its advice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TutorStage {
-    /// Notes aren't filled in yet: a word to try first, which names
-    /// nothing and so costs nothing.
+    /// Notes aren't filled in yet: a word to try first, which names no
+    /// strategy and so costs nothing. It may name cells to note.
     TryFirst,
     /// Only the strategy's name, so you can hunt for it yourself.
     Nudge,
@@ -951,6 +951,9 @@ impl App {
         // With notes still to fill in, there's more to try alone first.
         // A wrong digit is always worth hearing about at once.
         let try_first = rules::starts_with_try_first(mode, &advice);
+        if try_first && let Some(&i) = rules::cells_to_note(g).first() {
+            g.set_selected(row_of(i), col_of(i));
+        }
         self.tutor = Some(Tutor {
             mode,
             advice,

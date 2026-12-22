@@ -1264,7 +1264,7 @@ fn draw_game(
                 tutor::draw_pane_frame(frame, pane);
                 None
             } else {
-                let scrolls = tutor::draw_pane(frame, pane, t, app.lesson_scroll, hits);
+                let scrolls = tutor::draw_pane(frame, pane, game, t, app.lesson_scroll, hits);
                 scrolls.then_some(panel)
             }
         }

@@ -12,6 +12,22 @@ pub fn starts_with_try_first(mode: NoteMode, advice: &Advice) -> bool {
     mode == NoteMode::PairMarks && matches!(advice, Advice::Step(_) | Advice::Stuck)
 }
 
+/// The most cells without notes that the word to try first names.
+const MOST_NAMED: usize = 3;
+
+/// The empty cells still without notes, when they are few enough for the
+/// word to try first to name. None when there are more: then the notes
+/// aren't nearly full, and a list would only be noise.
+pub fn cells_to_note(game: &Game) -> Vec<usize> {
+    let mut cells: Vec<usize> = (0..CELLS)
+        .filter(|&i| game.values[i] == 0 && game.notes[i] == 0)
+        .collect();
+    if cells.len() > MOST_NAMED {
+        cells.clear();
+    }
+    cells
+}
+
 /// Whether the advice is a step whose technique has a worked example.
 pub fn has_example(advice: &Advice) -> bool {
     matches!(advice, Advice::Step(step) if examples::example(step.technique).is_some())
@@ -89,6 +105,20 @@ mod tests {
             NoteMode::PairMarks,
             &Advice::WrongDigit(3)
         ));
+    }
+
+    #[test]
+    fn cells_to_note_are_named_only_when_few() {
+        let mut g = test_game();
+        full_notes(&mut g);
+        assert!(cells_to_note(&g).is_empty(), "nothing left to note");
+        let empty: Vec<usize> = (0..CELLS).filter(|&i| g.values[i] == 0).collect();
+        for n in 1..=3 {
+            g.notes[empty[n - 1]] = 0;
+            assert_eq!(cells_to_note(&g), empty[..n]);
+        }
+        g.notes[empty[3]] = 0;
+        assert!(cells_to_note(&g).is_empty(), "too many to name");
     }
 
     #[test]

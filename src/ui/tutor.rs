@@ -21,12 +21,13 @@ use super::{
     badge, cell_screen, draw_grid, draw_labels, popup_block, push_hit, slot,
 };
 use crate::app::{Action, EXAMPLE_STAGES, Scroll, Tutor, TutorStage};
+use crate::game::Game;
 use crate::logic::{Effect, Link, LinkKind, Role, Step, Technique};
 use crate::sudoku::{Board, CELLS, HOUSES};
 use crate::tutor::examples::{Example, example};
 use crate::tutor::lessons::{Lesson, lesson};
 use crate::tutor::words::{self, EffectText, LegendKind};
-use crate::tutor::{Advice, NoteMode};
+use crate::tutor::{Advice, NoteMode, rules};
 
 /// Columns of text in a pane `pane_w` wide: less the border and a column
 /// of padding on each side.
@@ -255,6 +256,7 @@ fn step_view(tutor: &Tutor, step: &Step, width: usize) -> ShowMeView {
 pub(super) fn draw_pane(
     frame: &mut Frame,
     area: Rect,
+    game: &Game,
     tutor: &Tutor,
     scroll: usize,
     hits: &mut Vec<Hit>,
@@ -298,7 +300,9 @@ pub(super) fn draw_pane(
                 ink.add_modifier(Modifier::BOLD),
             );
             lines.push(Line::from(""));
-            para(&mut lines, words::TRY_FIRST_DETAIL, width, ink);
+            // Read off the board each time: notes go in with the pane open.
+            let detail = words::try_first(&rules::cells_to_note(game));
+            para(&mut lines, &detail, width, ink);
             lines.push(Line::from(""));
             para(&mut lines, words::TRY_FIRST_COST, width, muted);
             vec![
@@ -1485,6 +1489,37 @@ pub(crate) mod tests {
         // Your board, not the step on it.
         let (screen, _) = draw(&app, W, 50);
         assert!(!text(&screen).contains("EXAMPLE"));
+    }
+
+    #[test]
+    fn try_first_pane_names_the_few_cells_without_notes() {
+        let mut app = app_with_game();
+        let g = app.game.as_mut().unwrap();
+        let empty: Vec<usize> = (0..CELLS).filter(|&i| g.values[i] == 0).collect();
+        for &i in &empty {
+            g.notes[i] = crate::sudoku::candidates_mask(&g.values, i);
+        }
+        let (a, b) = (empty[10], empty[20]);
+        g.notes[a] = 0;
+        g.notes[b] = 0;
+        g.notes_mode = true;
+        app.apply(Action::Tutor);
+        let pane = pane_text(&draw(&app, W, 50).0);
+        let want = format!("{} and {} have no notes yet.", rc(a), rc(b));
+        assert!(pane.contains(&want), "{pane}");
+
+        // Noting one leaves the other; noting both leaves nothing to try.
+        let note = |app: &mut App, i: usize| {
+            let d = app.game.as_ref().unwrap().solution[i];
+            app.apply(Action::Board(BoardAction::Select(i / 9, i % 9)));
+            app.apply(Action::Board(BoardAction::Digit(d)));
+        };
+        note(&mut app, a);
+        let pane = pane_text(&draw(&app, W, 50).0);
+        assert!(pane.contains(&format!("{} has no notes", rc(b))), "{pane}");
+        assert!(!pane.contains(&rc(a)), "{pane}");
+        note(&mut app, b);
+        assert_eq!(app.tutor, None);
     }
 
     #[test]

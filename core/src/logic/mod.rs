@@ -191,7 +191,7 @@ fn digit_choice(mask: u16) -> String {
 }
 
 /// Cells by name: "r1c2 and r1c5".
-fn cell_list(cells: &[usize]) -> String {
+pub(crate) fn cell_list(cells: &[usize]) -> String {
     listing(cells.iter().map(|&c| rc(c)), "and")
 }
 
