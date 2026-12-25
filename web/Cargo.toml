@@ -10,9 +10,9 @@ rand = "0.10.5"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ratzilla = "0.3.1"
-wasm-bindgen = "0.2.130"
+wasm-bindgen = "0.2.131"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3.107", features = [
+web-sys = { version = "0.3.108", features = [
     "Window", "Document", "Element", "HtmlElement", "KeyboardEvent",
     "MediaQueryList", "FontFaceSet", "CssStyleDeclaration", "DomRect",
     "WheelEvent", "MouseEvent", "Event", "EventTarget", "DomTokenList", "AddEventListenerOptions", "Selection",
