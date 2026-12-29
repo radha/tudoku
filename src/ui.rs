@@ -525,14 +525,17 @@ struct Button<'a> {
     hint: &'a str,
     /// The colour it lights up in while what it turns on is on.
     lit: Option<Color>,
+    /// Nothing for it to do just now: drawn dim, but still pressable.
+    dim: bool,
     action: Action,
 }
 
 fn draw_button(frame: &mut Frame, rect: Rect, btn: &Button, hits: &mut Vec<Hit>) {
     let border = match btn.lit {
         Some(colour) => Style::default().fg(colour).add_modifier(Modifier::BOLD),
-        None => Style::default().fg(LINE),
+        None => Style::default().fg(if btn.dim { GRID_THIN } else { LINE }),
     };
+    let ink = if btn.dim { MUTED } else { INK };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -544,7 +547,7 @@ fn draw_button(frame: &mut Frame, rect: Rect, btn: &Button, hits: &mut Vec<Hit>)
         Span::styled(
             btn.title,
             Style::default()
-                .fg(btn.lit.unwrap_or(INK))
+                .fg(btn.lit.unwrap_or(ink))
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(format!(" {}", btn.hint), Style::default().fg(MUTED)),
@@ -1329,6 +1332,11 @@ fn draw_buttons(frame: &mut Frame, app: &App, game: &Game, x: u16, y: u16, hits:
             title,
             hint,
             lit,
+            dim: match action {
+                Action::Board(BoardAction::Undo) => !game.can_undo(),
+                Action::Board(BoardAction::Redo) => !game.can_redo(),
+                _ => false,
+            },
             action,
         };
         draw_button(frame, r, &btn, hits);
@@ -2266,6 +2274,33 @@ mod tests {
     }
 
     #[test]
+    fn undo_and_redo_are_dim_with_nothing_to_step_to() {
+        // Whether a button is dim: its frame and its title both say so.
+        let dim = |app: &App, action| {
+            let (buf, drawn) = render_on(app, W, 50);
+            let key = Some(Action::Board(action));
+            let r = drawn.hits.iter().find(|h| h.action == key).unwrap().rect;
+            let title = (r.x..r.right())
+                .map(|x| &buf[(x, r.y + 1)])
+                .find(|c| c.symbol().starts_with(char::is_alphabetic))
+                .unwrap();
+            match (buf[(r.x, r.y)].fg, title.fg) {
+                (GRID_THIN, MUTED) => true,
+                (LINE, INK) => false,
+                other => panic!("{action:?} drawn {other:?}"),
+            }
+        };
+        let both = |app: &App| (dim(app, BoardAction::Undo), dim(app, BoardAction::Redo));
+        let mut app = app_with_game();
+        assert_eq!(both(&app), (true, true), "a new game");
+        app.apply(Action::Board(BoardAction::Digit(4)));
+        assert_eq!(both(&app), (false, true), "an edit to undo");
+        app.apply(Action::Board(BoardAction::Undo));
+        assert_eq!(both(&app), (true, false), "and to redo");
+        assert!(!dim(&app, BoardAction::Erase), "the others stay lit");
+    }
+
+    #[test]
     fn the_finder_lights_a_digit_and_your_notes_of_it() {
         let mut app = app_with_game();
         let game = app.game.as_mut().unwrap();
@@ -2664,7 +2699,7 @@ mod tests {
             all = fnv(&h.to_le_bytes(), all);
         });
         assert_eq!(
-            all, 0xf16e_35c7_bf5c_49a4,
+            all, 0x5a91_aa1e_8b02_1af1,
             "a drawn frame changed; per screen:\n{report}"
         );
     }
