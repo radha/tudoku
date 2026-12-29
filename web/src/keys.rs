@@ -25,6 +25,8 @@ pub fn from_browser(
         "PageDown" => KeyCode::PageDown,
         "Enter" => KeyCode::Enter,
         "Escape" => KeyCode::Esc,
+        "Tab" if shift => KeyCode::BackTab,
+        "Tab" => KeyCode::Tab,
         "Backspace" => KeyCode::Backspace,
         "Delete" => KeyCode::Delete,
         _ => match function_key(key) {
@@ -84,6 +86,11 @@ mod tests {
         assert_eq!(plain("PageDown"), Some((KeyCode::PageDown, NONE)));
         assert_eq!(plain("Enter"), Some((KeyCode::Enter, NONE)));
         assert_eq!(plain("Escape"), Some((KeyCode::Esc, NONE)));
+        assert_eq!(plain("Tab"), Some((KeyCode::Tab, NONE)));
+        assert_eq!(
+            from_browser("Tab", false, true, false, false),
+            Some((KeyCode::BackTab, KeyModifiers::SHIFT))
+        );
         assert_eq!(plain("F1"), Some((KeyCode::F(1), NONE)));
         assert_eq!(plain("F12"), Some((KeyCode::F(12), NONE)));
         assert_eq!(
@@ -104,7 +111,7 @@ mod tests {
 
     #[test]
     fn unknown_browser_keys_are_ignored() {
-        assert_eq!(plain("Tab"), None);
+        assert_eq!(plain("Insert"), None);
         assert_eq!(plain("Shift"), None);
         assert_eq!(plain("Unidentified"), None);
         assert_eq!(plain("F13"), None);

@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::deal::Difficulty;
 use crate::logic::{Effect, Step};
 use crate::sudoku::{
-    ALL_DIGITS, Board, CELLS, col_of, idx, is_unique, is_valid_solution, parse_board, peers,
-    row_of, solve_one,
+    ALL_DIGITS, Board, CELLS, candidates_mask, col_of, idx, is_unique, is_valid_solution,
+    parse_board, peers, row_of, solve_one,
 };
 use crate::time::Instant;
-use crate::tutor::NoteMode;
+use crate::tutor::{NoteMode, rules};
 
 /// Snapshot of one cell (plus auto-removed peer notes) for undo, or for
 /// redo after an undo.
@@ -171,6 +171,17 @@ impl Game {
         self.selected = (nr, nc);
     }
 
+    /// Select the next empty cell in reading order, or the one before when
+    /// `back`, round past the ends of the board. Stays put when no other
+    /// cell is empty.
+    pub fn select_empty(&mut self, back: bool) {
+        let from = self.selected_idx();
+        let at = |k: usize| (from + if back { CELLS - k } else { k }) % CELLS;
+        if let Some(i) = (1..CELLS).map(at).find(|&i| self.values[i] == 0) {
+            self.select_cell(i);
+        }
+    }
+
     pub fn set_selected(&mut self, row: usize, col: usize) {
         self.selected = (row.min(8), col.min(8));
     }
@@ -281,7 +292,7 @@ impl Game {
         }
         if self.notes_mode {
             if self.values[i] != 0 {
-                self.say("Clear the value first (Eraser)");
+                self.say("Erase the digit first (e), then note");
                 return false;
             }
             self.push_undo(i, Vec::new());
@@ -305,6 +316,50 @@ impl Game {
             self.say("Not quite — that digit is wrong");
         }
         self.mark_finished_if_done();
+        true
+    }
+
+    /// Note every digit that still fits, going by the placed digits, as one
+    /// edit to undo. The notes are read as the tutor reads them: when only
+    /// a few cells have none, the rest are candidates you may have crossed
+    /// some out of, so only the bare cells are filled; with more to go they
+    /// are pair marks, and every empty cell is noted afresh. True when the
+    /// board changed.
+    pub fn fill_notes(&mut self) -> bool {
+        if !self.running() {
+            return false;
+        }
+        // A wrong digit would keep a right one out of its peers' notes.
+        if (0..CELLS).any(|i| self.values[i] != 0 && !self.is_correct(i)) {
+            self.say("Fix the wrong digit first");
+            return false;
+        }
+        let empty = |i: &usize| self.values[*i] == 0;
+        if (0..CELLS).filter(empty).all(|i| self.notes[i] != 0) {
+            self.say("Every empty cell has notes already");
+            return false;
+        }
+        let few = rules::cells_to_note(self);
+        let cells: Vec<usize> = if few.is_empty() {
+            (0..CELLS).filter(empty).collect()
+        } else {
+            few
+        };
+        // Undo selects the cell its entry is for: the one you are on, if
+        // it is among them.
+        let here = self.selected_idx();
+        let first = if cells.contains(&here) {
+            here
+        } else {
+            cells[0]
+        };
+        let others = cells.iter().filter(|&&i| i != first);
+        let before = others.map(|&i| (i as u8, self.notes[i])).collect();
+        self.push_undo(first, before);
+        for i in cells {
+            self.notes[i] = candidates_mask(&self.values, i);
+        }
+        self.say("Notes filled in (u to undo)");
         true
     }
 
@@ -745,6 +800,91 @@ mod tests {
                 g.enter_digit(g.solution[i]);
             }
         }
+    }
+
+    #[test]
+    fn fill_notes_notes_every_candidate_and_one_undo_takes_them_back() {
+        let mut g = test_game();
+        let empty: Vec<usize> = (0..CELLS).filter(|&i| g.values[i] == 0).collect();
+        // A pair mark: not the whole of what fits there.
+        g.notes[empty[4]] = 1 << 1;
+        let before = g.notes;
+        g.select_cell(empty[2]);
+        assert!(g.fill_notes());
+        for &i in &empty {
+            assert_eq!(g.notes[i], candidates_mask(&g.values, i));
+            assert_ne!(g.notes[i] & 1 << g.solution[i], 0, "the answer is noted");
+        }
+        assert_eq!(g.tutor_used, 0, "costs nothing");
+        assert_eq!(g.mistakes, 0);
+        g.undo();
+        assert_eq!(g.notes, before);
+        assert_eq!(g.selected_idx(), empty[2], "undo leaves you where you were");
+        g.redo();
+        assert_ne!(g.notes, before);
+        // Its undo entry is one a save can hold.
+        let back = Game::restore(serde_json::from_value(saved(&g)).unwrap()).unwrap();
+        assert_eq!(back.notes, g.notes);
+    }
+
+    #[test]
+    fn fill_notes_never_puts_back_what_you_crossed_out() {
+        let mut g = test_game();
+        assert!(g.fill_notes());
+        let crossed = (0..CELLS)
+            .find(|&i| g.values[i] == 0 && g.notes[i].count_ones() > 2)
+            .unwrap();
+        let bit = 1
+            << (1..=9)
+                .find(|&d| g.notes[crossed] & 1 << d != 0 && d != g.solution[crossed])
+                .unwrap();
+        g.notes[crossed] &= !bit;
+        let kept = g.notes[crossed];
+        // Full notes: there is nothing to fill.
+        assert!(!g.fill_notes());
+        assert_eq!(g.notes[crossed], kept);
+        // One bare cell: only it is filled.
+        let bare = (0..CELLS)
+            .find(|&i| g.values[i] == 0 && i != crossed)
+            .unwrap();
+        g.notes[bare] = 0;
+        assert!(g.fill_notes());
+        assert_eq!(g.notes[bare], candidates_mask(&g.values, bare));
+        assert_eq!(g.notes[crossed], kept);
+    }
+
+    #[test]
+    fn fill_notes_waits_for_a_wrong_digit_and_a_running_game() {
+        let mut g = test_game();
+        let i = g.selected_idx();
+        g.enter_digit(g.solution[i] % 9 + 1);
+        let before = g.notes;
+        assert!(!g.fill_notes());
+        assert_eq!(g.notes, before);
+        g.undo();
+        g.set_paused(true);
+        assert!(!g.fill_notes());
+        g.set_paused(false);
+        assert!(g.fill_notes());
+    }
+
+    #[test]
+    fn select_empty_goes_round_the_empty_cells_both_ways() {
+        let mut g = test_game();
+        let empty: Vec<usize> = (0..CELLS).filter(|&i| g.values[i] == 0).collect();
+        g.select_cell(empty[0]);
+        for &i in empty[1..].iter().chain(&empty[..1]) {
+            g.select_empty(false);
+            assert_eq!(g.selected_idx(), i);
+        }
+        for &i in empty.iter().rev() {
+            g.select_empty(true);
+            assert_eq!(g.selected_idx(), i);
+        }
+        solve_all(&mut g);
+        let at = g.selected;
+        g.select_empty(false);
+        assert_eq!(g.selected, at, "nowhere to go");
     }
 
     #[test]

@@ -1931,3 +1931,108 @@ fn a_popup_over_show_me_keeps_its_place() {
     app.apply(Action::ScrollLesson(Scroll::Rows(3)));
     assert_eq!(app.lesson_scroll, at, "a pause keeps the place");
 }
+
+fn board(app: &App) -> &Game {
+    app.game.as_ref().unwrap()
+}
+
+#[test]
+fn the_finder_takes_one_digit_and_never_enters_it() {
+    let mut app = app_with_game(Difficulty::Easy);
+    let before = board(&app).values;
+    key(&mut app, KeyCode::Char('f'));
+    assert_eq!(app.finder, Finder::Asking);
+    // Moving first is fine: the next digit is still the one to find.
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Char('7'));
+    assert_eq!(app.finder, Finder::On(7));
+    assert_eq!(board(&app).values, before);
+    assert_eq!(board(&app).mistakes, 0);
+    // From then on digits go in as ever, and the finder stays on its own.
+    while board(&app).values[board(&app).selected_idx()] != 0 {
+        key(&mut app, KeyCode::Tab);
+    }
+    let i = board(&app).selected_idx();
+    let d = board(&app).solution[i];
+    key(&mut app, KeyCode::Char(char::from(b'0' + d)));
+    assert_eq!(board(&app).values[i], d);
+    assert_eq!(app.finder, Finder::On(7));
+    key(&mut app, KeyCode::Char('f'));
+    assert_eq!(app.finder, Finder::Off);
+}
+
+#[test]
+fn a_click_answers_the_finder_from_the_pad_or_the_board() {
+    let mut app = app_with_game(Difficulty::Easy);
+    let before = board(&app).values;
+    app.apply(Action::Board(BoardAction::Find));
+    app.apply(Action::Board(BoardAction::Digit(4)));
+    assert_eq!(app.finder, Finder::On(4));
+    app.apply(Action::Board(BoardAction::Find));
+    app.apply(Action::Board(BoardAction::Find));
+    let empty = before.iter().position(|&v| v == 0).unwrap();
+    app.apply(Action::Board(BoardAction::Select(empty / 9, empty % 9)));
+    assert_eq!(app.finder, Finder::Asking, "an empty cell is no answer");
+    let placed = before.iter().position(|&v| v != 0).unwrap();
+    app.apply(Action::Board(BoardAction::Select(placed / 9, placed % 9)));
+    assert_eq!(app.finder, Finder::On(before[placed]));
+    assert_eq!(board(&app).values, before);
+}
+
+#[test]
+fn esc_puts_the_question_away_then_the_tutor_then_the_finder() {
+    let mut app = app_with_game(Difficulty::Easy);
+    key(&mut app, KeyCode::Char('f'));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.finder, Finder::Off);
+    key(&mut app, KeyCode::Char('f'));
+    key(&mut app, KeyCode::Char('5'));
+    key(&mut app, KeyCode::Char('t'));
+    key(&mut app, KeyCode::Esc);
+    assert!(app.tutor.is_none());
+    assert_eq!(app.finder, Finder::On(5));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.finder, Finder::Off);
+    // The tutor takes over from the question, so 1-9 mean what they did.
+    key(&mut app, KeyCode::Char('f'));
+    key(&mut app, KeyCode::Char('t'));
+    assert_eq!(app.finder, Finder::Off);
+}
+
+#[test]
+fn a_new_game_and_a_solve_put_the_finder_away() {
+    let mut app = app_with_game(Difficulty::Easy);
+    app.finder = Finder::On(5);
+    solve(&mut app);
+    assert_eq!(app.finder, Finder::Off);
+    app.finder = Finder::On(5);
+    let (p, s) = crate::sudoku::test_board();
+    app.start_game(Game::new(Difficulty::Easy, p, s));
+    assert_eq!(app.finder, Finder::Off);
+}
+
+#[test]
+fn capital_f_fills_the_notes_for_free_and_answers_try_first() {
+    let mut app = app_with_game(Difficulty::Easy);
+    key(&mut app, KeyCode::Char('t'));
+    assert_eq!(stage(&app), Some(TutorStage::TryFirst));
+    key(&mut app, KeyCode::Char('F'));
+    let g = board(&app);
+    assert!((0..CELLS).all(|i| g.values[i] != 0 || g.notes[i] != 0));
+    assert!(app.tutor.is_none(), "what it asked for is done");
+    assert_eq!(g.tutor_used, 0);
+    solve(&mut app);
+    assert!(app.stats.level(Difficulty::Easy).best().is_some());
+}
+
+#[test]
+fn tab_and_shift_tab_go_round_the_empty_cells() {
+    let mut app = app_with_game(Difficulty::Easy);
+    let at = board(&app).selected;
+    key(&mut app, KeyCode::Tab);
+    let next = board(&app).selected_idx();
+    assert_ne!(board(&app).selected, at);
+    assert_eq!(board(&app).values[next], 0);
+    key(&mut app, KeyCode::BackTab);
+    assert_eq!(board(&app).selected, at);
+}

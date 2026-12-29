@@ -14,6 +14,9 @@ pub enum KeyCode {
     PageDown,
     Enter,
     Esc,
+    Tab,
+    /// Shift+Tab.
+    BackTab,
     Backspace,
     Delete,
     F(u8),

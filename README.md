@@ -63,7 +63,8 @@ kept beside it as `*.damaged` rather than overwritten.
 
 Stuck? Press `t`. If some empty cell has no notes yet, the tutor first
 asks you to try on your own: note every digit that still fits, then look
-again. When only one to three cells are left without notes, it names them
+again, or press `F` to have them filled in, which is free too. When only
+one to three cells are left without notes, it names them
 and selects the first. That costs nothing. Press `t` again (or straight away, once your
 notes are full) and it reads your board and names the easiest
 strategy that makes progress, and only its name ("Look for HIDDEN
@@ -134,8 +135,11 @@ doesn't touch your saved game, your best times or the 🎓 counter.
 | Key                            | Action                                    |
 | ------------------------------ | ----------------------------------------- |
 | arrows / hjkl                  | move selection                            |
+| Tab / Shift+Tab                | next / previous empty cell                |
 | 1-9                            | fill cell (or pencil mark in notes mode)  |
 | n                              | toggle pencil-mark mode                   |
+| F (capital f)                  | note every digit that still fits          |
+| f, then 1-9                    | find a digit; `f` again stops             |
 | 0 / x / e / Backspace / Delete | erase cell                                |
 | u / Ctrl+Z                     | undo                                      |
 | r / Ctrl+R / Ctrl+Y            | redo                                      |
@@ -158,16 +162,22 @@ On the title screen: `c` or `Enter` continues a saved game; `1-5`,
 
 ### Mouse
 
-Cells to select, the number pad to fill, the action buttons (Notes, Undo,
-Tutor, Erase, New, Level, Pause, Help), the keys in the tutor's pane and
-the buttons in popups are all clickable; redo, starting over and the title
-screen are keyboard-only. Clicking outside a popup closes it, just like
+Cells to select, the number pad to fill, the action buttons (Notes, Find,
+Undo, Redo, Erase, Tutor, Pause, Help, New, Level), the keys in the tutor's
+pane and the buttons in popups are all clickable; filling every note
+(outside the tutor's pane), starting over and the title screen are
+keyboard-only. Clicking outside a popup closes it, just like
 Esc.
 
 ## Features
 
 - 5 difficulty levels graded by solving technique, all pure logic
-- Pencil marks, undo and redo, erase, start over
+- Pencil marks, undo and redo, erase, start over; the cursor and the number
+  pad turn amber while digits go in as notes
+- One key to note every digit that still fits, as one undo step. It's free:
+  it costs neither the best time nor the streak
+- A finder that lights up one digit on the board and in your notes, showing
+  only what is already there
 - A tutor that names the next strategy, shows it on your board and can
   apply it, with a 🎓 counter of how often you asked
 - Mistake highlighting, remaining-digit counters, progress bar, timer
