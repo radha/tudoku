@@ -406,6 +406,17 @@ impl Game {
         back
     }
 
+    /// Whether `undo` would step back, for a button to say so before it is
+    /// pressed.
+    pub fn can_undo(&self) -> bool {
+        self.running() && !self.undo.is_empty()
+    }
+
+    /// Whether `redo` would step forward again.
+    pub fn can_redo(&self) -> bool {
+        self.running() && !self.redo.is_empty()
+    }
+
     /// Step back one edit. A solved puzzle stays solved. Mistakes stay
     /// counted: the counter is cumulative.
     pub fn undo(&mut self) -> bool {
@@ -987,6 +998,31 @@ mod tests {
         g.set_selected(1, 1);
         g.enter_digit(7); // a new edit
         assert!(!g.redo(), "a new edit drops what was undone");
+    }
+
+    #[test]
+    fn can_undo_and_can_redo_say_what_undo_and_redo_would_do() {
+        let mut g = test_game();
+        let can = |g: &Game| (g.can_undo(), g.can_redo());
+        assert_eq!(can(&g), (false, false), "a new game");
+        g.set_selected(0, 2);
+        g.enter_digit(4);
+        assert_eq!(can(&g), (true, false));
+        g.set_paused(true);
+        assert_eq!(can(&g), (false, false), "paused");
+        g.set_paused(false);
+        g.undo();
+        assert_eq!(can(&g), (false, true));
+        g.set_paused(true);
+        assert_eq!(can(&g), (false, false), "paused");
+        g.set_paused(false);
+        g.redo();
+        assert_eq!(can(&g), (true, false));
+        g.undo();
+        g.enter_digit(4);
+        assert_eq!(can(&g), (true, false), "a new edit drops the redo");
+        solve_all(&mut g);
+        assert_eq!(can(&g), (false, false), "solved");
     }
 
     #[test]
