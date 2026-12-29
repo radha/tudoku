@@ -77,6 +77,24 @@ pub enum BoardAction {
     ToggleNotes,
     Undo,
     Redo,
+    /// On to the next empty cell, or `back` to the one before.
+    NextEmpty {
+        back: bool,
+    },
+    /// Note every digit that still fits.
+    FillNotes,
+    /// Start the finder, or put it away.
+    Find,
+}
+
+/// The finder: one digit picked out across the board, wherever you go.
+/// It shows only what is on the board and in your notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Finder {
+    Off,
+    /// `f` pressed: the next digit is the one to find, not one to enter.
+    Asking,
+    On(u8),
 }
 
 /// Everything the player can ask for, by key or by click.
@@ -220,6 +238,7 @@ pub struct App {
     pub new_best: bool,
     /// The tutor's pane, while it is open.
     pub tutor: Option<Tutor>,
+    pub finder: Finder,
     /// The techniques library, while it is on screen instead of the title
     /// menu. Only reachable from the title menu.
     pub library: Option<Library>,
@@ -324,6 +343,7 @@ impl App {
             stats: store.load_stats().ok().flatten().unwrap_or_default(),
             new_best: false,
             tutor: None,
+            finder: Finder::Off,
             library: None,
             lesson_scroll: 0,
             store,
@@ -432,8 +452,10 @@ impl App {
 
     /// Keys for the base screen, when no overlay is open.
     fn base_key(&self, code: KeyCode) -> Option<Action> {
-        use BoardAction::{Digit, Erase, Move, Redo, ToggleNotes, Undo};
-        use KeyCode::{Backspace, Char, Delete, Enter, Esc, F};
+        use BoardAction::{
+            Digit, Erase, FillNotes, Find, Move, NextEmpty, Redo, ToggleNotes, Undo,
+        };
+        use KeyCode::{BackTab, Backspace, Char, Delete, Enter, Esc, F, Tab};
 
         let Some(game) = &self.game else {
             if let Some(library) = self.library {
@@ -475,12 +497,18 @@ impl App {
             Char(c @ '1'..='9') => Action::Board(Digit(c as u8 - b'0')),
             Char('0' | 'x' | 'X' | 'e' | 'E') | Backspace | Delete => Action::Board(Erase),
             Char('n') => Action::Board(ToggleNotes),
+            Char('f') => Action::Board(Find),
+            Char('F') => Action::Board(FillNotes),
+            Tab => Action::Board(NextEmpty { back: false }),
+            BackTab => Action::Board(NextEmpty { back: true }),
             Char('u' | 'U') => Action::Board(Undo),
             Char('r') => Action::Board(Redo),
             Char('R') => Action::Restart,
             Char('t') => Action::Tutor,
             Char('a') if self.tutor.is_some() => Action::TutorApply,
+            Esc if self.finder == Finder::Asking => Action::Board(Find),
             Esc if self.tutor.is_some() => Action::CloseTutor,
+            Esc if self.finder != Finder::Off => Action::Board(Find),
             Char('p' | 'P') => Action::Pause,
             _ => return None,
         };
@@ -720,6 +748,7 @@ impl App {
         let Some(g) = &mut self.game else { return };
         if g.restart() {
             self.tutor = None;
+            self.finder = Finder::Off;
             self.save();
         }
     }
@@ -816,6 +845,7 @@ impl App {
     /// Record a solve and forget the save.
     fn finish(&mut self) {
         self.tutor = None;
+        self.finder = Finder::Off;
         let Some(game) = &self.game else { return };
         let (level, time, helped) = (game.difficulty, game.elapsed(), game.tutor_used);
         let (new_best, stats_saved) = self.update_stats(|stats| stats.record(level, time, helped));
@@ -879,6 +909,7 @@ impl App {
         if !self.overlays.is_empty() || self.explaining() {
             return;
         }
+        let showing_step = self.showing_step();
         let Some(g) = &mut self.game else { return };
         let was_done = g.completed;
         // Whether the game changed, so there's something to save.
@@ -889,6 +920,15 @@ impl App {
             }
             BoardAction::Select(r, c) => {
                 g.click(r, c);
+                // A digit on the board answers the finder as well as a key.
+                let v = g.values[g.selected_idx()];
+                if self.finder == Finder::Asking && v != 0 {
+                    self.finder = Finder::On(v);
+                }
+                false
+            }
+            BoardAction::Digit(d) if self.finder == Finder::Asking => {
+                self.finder = Finder::On(d);
                 false
             }
             BoardAction::Digit(d) => g.enter_digit(d),
@@ -896,6 +936,23 @@ impl App {
             BoardAction::ToggleNotes => g.toggle_notes_mode(),
             BoardAction::Undo => g.undo(),
             BoardAction::Redo => g.redo(),
+            BoardAction::NextEmpty { back } => {
+                g.select_empty(back);
+                false
+            }
+            BoardAction::FillNotes => g.fill_notes(),
+            // The step has the board to itself.
+            BoardAction::Find if showing_step => {
+                g.say("Esc closes the tutor, then f finds");
+                false
+            }
+            BoardAction::Find => {
+                self.finder = match self.finder {
+                    Finder::Off if g.running() => Finder::Asking,
+                    _ => Finder::Off,
+                };
+                false
+            }
         };
         let solved = g.completed && !was_done;
         // Save before the tutor re-checks: that runs the solver, and the
@@ -920,6 +977,9 @@ impl App {
         let Some(g) = &mut self.game else { return };
         if !g.running() {
             return;
+        }
+        if self.finder == Finder::Asking {
+            self.finder = Finder::Off;
         }
         if let Some(t) = &mut self.tutor {
             match (&t.advice, t.stage) {
@@ -1115,6 +1175,7 @@ impl App {
         self.last_level = game.difficulty;
         self.game = Some(game);
         self.tutor = None;
+        self.finder = Finder::Off;
         self.library = None;
         self.resume = None;
         self.dealing = None;

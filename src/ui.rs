@@ -14,7 +14,9 @@ use ratatui::{
 
 use std::time::Duration;
 
-use crate::app::{Action, App, Ask, BoardAction, EXAMPLE_STAGES, MenuRow, Overlay, TutorStage};
+use crate::app::{
+    Action, App, Ask, BoardAction, EXAMPLE_STAGES, Finder, MenuRow, Overlay, TutorStage,
+};
 use crate::deal::Difficulty;
 use crate::game::Game;
 use crate::sudoku::{box_of, idx};
@@ -55,6 +57,11 @@ const NOTE: Color = Color::Rgb(128, 138, 168);
 // ...but the selected cell's bright fill would swallow that gray.
 const NOTE_SEL: Color = Color::Rgb(200, 216, 252);
 const PEN: Color = Color::Rgb(255, 196, 92);
+// Notes mode, in the pencil's amber: the cursor, the notes in it, and the
+// number pad's frames.
+const PENCIL_BG: Color = Color::Rgb(77, 59, 24);
+const PENCIL_NOTE: Color = Color::Rgb(255, 227, 173);
+const PENCIL_LINE: Color = Color::Rgb(154, 122, 62);
 // Your digit on the selected cell: still amber, so a given and your own
 // digit look different under the cursor too.
 const PEN_SEL: Color = Color::Rgb(255, 214, 140);
@@ -89,14 +96,21 @@ const DIGIT_GRID_H: u16 = 3 * CELL_H; // 9
 const BTN_W: u16 = 12;
 const BTN_GAP: u16 = 1;
 const BTN_GRID_W: u16 = 2 * BTN_W + BTN_GAP; // 25
-const BTN_GRID_H: u16 = 4 * CELL_H; // 12
+/// The panel from the top: what a digit key does, the number pad, a gap
+/// that holds messages, then the buttons, or the tutor's pane in their
+/// place. The pad never moves.
+const PAD_TITLE_H: u16 = 1;
 const PANEL_GROUP_GAP: u16 = 2;
+/// Rows from the panel's top to the buttons or the tutor's pane.
+const PANEL_TOP_H: u16 = PAD_TITLE_H + DIGIT_GRID_H + PANEL_GROUP_GAP; // 12
+/// The buttons for solving, over the ones for the game around it.
+const SOLVE_ROWS: u16 = 3;
+const BTN_ROWS: u16 = 5;
 const PANEL_W: u16 = if DIGIT_GRID_W > BTN_GRID_W {
     DIGIT_GRID_W
 } else {
     BTN_GRID_W
 };
-const PANEL_H: u16 = DIGIT_GRID_H + PANEL_GROUP_GAP + BTN_GRID_H; // 23
 const PANEL_GAP: u16 = 3;
 const BLOCK_W: u16 = BOARD_W + PANEL_GAP + PANEL_W; // 101
 /// The widest the tutor's pane and a lesson's grow on a wide screen: a
@@ -107,7 +121,7 @@ const PANE_MAX_W: u16 = 68;
 pub const MIN_W: u16 = BLOCK_W + 2; // 103: room for the row labels
 pub const MIN_H: u16 = 2 + BOARD_H; // 39: header (2 lines) + board
 
-/// How long a header message stays up.
+/// How long a message stays up under the number pad.
 pub const MESSAGE_TTL: Duration = Duration::from_secs(4);
 
 /// Whether the screen is big enough to draw the board.
@@ -334,6 +348,30 @@ fn draw_labels(buf: &mut Buffer, ox: u16, oy: u16, labels_y: u16, lit: Option<(u
     }
 }
 
+/// The selected cell's fill: amber while digit keys write notes.
+fn cursor_bg(notes_mode: bool) -> Color {
+    if notes_mode { PENCIL_BG } else { SEL_BG }
+}
+
+/// The notes in the selected cell, on that fill.
+fn cursor_note(notes_mode: bool) -> Color {
+    if notes_mode { PENCIL_NOTE } else { NOTE_SEL }
+}
+
+/// Notes mode's frame: the grid lines round the selected cell in amber.
+fn draw_pencil_frame(buf: &mut Buffer, ox: u16, oy: u16, (row, col): (usize, usize)) {
+    let (x, y) = cell_screen(ox, oy, row, col);
+    let (left, top, right, bottom) = (x - 1, y - 1, x + CELL_W, y + CELL_H);
+    for gx in left..=right {
+        buf[(gx, top)].set_fg(PEN);
+        buf[(gx, bottom)].set_fg(PEN);
+    }
+    for gy in y..bottom {
+        buf[(left, gy)].set_fg(PEN);
+        buf[(right, gy)].set_fg(PEN);
+    }
+}
+
 /// Every cell of the board at `(ox, oy)` a click target that selects it.
 fn push_cell_hits(hits: &mut Vec<Hit>, ox: u16, oy: u16) {
     for r in 0..9 {
@@ -365,14 +403,18 @@ const _: () = assert!(
 // its line) is ~2x as wide as tall: square on ~2:1 fonts, give or take
 // 15% for fonts whose glyph aspect strays from that.
 const _: () = assert!(10 * (CELL_W + 1).abs_diff(2 * (CELL_H + 1)) <= 3 * (CELL_H + 1));
+// The buttons, and the row between their two groups, fit under the pad.
+const _: () = assert!(PANEL_TOP_H + BTN_ROWS * CELL_H < BOARD_H);
 // The number pad lines up with the buttons under it.
 const _: () = assert!(DIGIT_GRID_W == BTN_GRID_W);
 
 /// Your board, its row and column numbers lit at the selected cell unless
 /// paused; `labels_y` is the row for the column numbers (see `draw_labels`).
-fn draw_board(frame: &mut Frame, game: &Game, ox: u16, oy: u16, labels_y: u16) {
+/// With the finder on a digit, that digit and your notes of it stand out
+/// and everything else steps back.
+fn draw_board(frame: &mut Frame, game: &Game, found: u8, ox: u16, oy: u16, labels_y: u16) {
     let buf = frame.buffer_mut();
-    let sel_val = game.highlight();
+    let sel_val = if found != 0 { found } else { game.highlight() };
     let (sel_r, sel_c) = game.selected;
 
     // Cell interiors.
@@ -388,12 +430,14 @@ fn draw_board(frame: &mut Frame, game: &Game, ox: u16, oy: u16, labels_y: u16) {
             let bg = if game.paused {
                 SURFACE
             } else if is_sel {
-                SEL_BG
+                cursor_bg(game.notes_mode)
             } else if err {
                 ERR_BG
             } else if same_val {
                 SAME_BG
-            } else if peer {
+            } else if found != 0 && game.notes[i] & (1 << found) != 0 {
+                PAT_BG
+            } else if found == 0 && peer {
                 PEER_BG
             } else {
                 SURFACE
@@ -409,6 +453,7 @@ fn draw_board(frame: &mut Frame, game: &Game, ox: u16, oy: u16, labels_y: u16) {
                     (true, false, false) => PEN_SEL,
                     (true, ..) => BRIGHT,
                     (false, true, _) => RED,
+                    _ if found != 0 && !same_val => NOTE,
                     (false, false, true) => INK,
                     (false, false, false) => PEN,
                 };
@@ -434,7 +479,11 @@ fn draw_board(frame: &mut Frame, game: &Game, ox: u16, oy: u16, labels_y: u16) {
                 // spot. Marks for the highlighted digit stand out, to show
                 // where it can still go.
                 let note_style = Style::default()
-                    .fg(if is_sel { NOTE_SEL } else { NOTE })
+                    .fg(if is_sel {
+                        cursor_note(game.notes_mode)
+                    } else {
+                        NOTE
+                    })
                     .bg(bg);
                 let match_style = Style::default()
                     .fg(if is_sel { BRIGHT } else { ACCENT })
@@ -462,6 +511,9 @@ fn draw_board(frame: &mut Frame, game: &Game, ox: u16, oy: u16, labels_y: u16) {
     }
 
     draw_grid(buf, ox, oy, GRID_BOX);
+    if game.notes_mode && !game.paused {
+        draw_pencil_frame(buf, ox, oy, game.selected);
+    }
     let lit = (!game.paused).then_some(game.selected);
     draw_labels(buf, ox, oy, labels_y, lit);
 }
@@ -471,15 +523,15 @@ fn draw_board(frame: &mut Frame, game: &Game, ox: u16, oy: u16, labels_y: u16) {
 struct Button<'a> {
     title: &'a str,
     hint: &'a str,
-    active: bool,
+    /// The colour it lights up in while what it turns on is on.
+    lit: Option<Color>,
     action: Action,
 }
 
 fn draw_button(frame: &mut Frame, rect: Rect, btn: &Button, hits: &mut Vec<Hit>) {
-    let border = if btn.active {
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(LINE)
+    let border = match btn.lit {
+        Some(colour) => Style::default().fg(colour).add_modifier(Modifier::BOLD),
+        None => Style::default().fg(LINE),
     };
     let block = Block::default()
         .borders(Borders::ALL)
@@ -492,7 +544,7 @@ fn draw_button(frame: &mut Frame, rect: Rect, btn: &Button, hits: &mut Vec<Hit>)
         Span::styled(
             btn.title,
             Style::default()
-                .fg(if btn.active { ACCENT } else { INK })
+                .fg(btn.lit.unwrap_or(INK))
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(format!(" {}", btn.hint), Style::default().fg(MUTED)),
@@ -526,8 +578,8 @@ fn badge(fill: Color) -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-/// The two header lines for a header `width` columns wide.
-fn header_lines(game: &Game, best: Option<Duration>, width: u16) -> (Line<'static>, Line<'static>) {
+/// The two header lines.
+fn header_lines(game: &Game, best: Option<Duration>) -> (Line<'static>, Line<'static>) {
     let diff = game.difficulty;
     let (done, total) = game.progress();
     let filled = done * BAR_W / total.max(1);
@@ -544,7 +596,7 @@ fn header_lines(game: &Game, best: Option<Duration>, width: u16) -> (Line<'stati
         ),
         Span::styled(best_label(best), Style::default().fg(PEN)),
     ]);
-    let mut bottom = if game.completed {
+    let bottom = if game.completed {
         Line::from(vec![
             Span::styled(
                 format!("✓ Solved in {}   ", format_time(game.elapsed())),
@@ -559,14 +611,6 @@ fn header_lines(game: &Game, best: Option<Duration>, width: u16) -> (Line<'stati
     } else {
         stats_line(game, done, total, filled, BAR_W - filled)
     };
-    // Transient messages go last, clipped visibly rather than mid-word.
-    if let Some(msg) = game.message(MESSAGE_TTL) {
-        let room = usize::from(width).saturating_sub(bottom.width() + 3);
-        bottom.push_span(Span::styled(
-            format!("   {}", fit(msg, room)),
-            Style::default().fg(PEN),
-        ));
-    }
     (top, bottom)
 }
 
@@ -737,54 +781,113 @@ fn draw_levels_menu(
     r
 }
 
+/// Every key, grouped by what you are doing: solving on the left, the
+/// tutor, the library and the game around it on the right.
 fn draw_help(frame: &mut Frame, area: Rect) {
-    let rows = [
-        ("Move", "arrows / hjkl, or click a cell"),
-        ("Fill", "1-9  (click a cell, then a number)"),
-        ("Notes", "n toggles pencil marks, then 1-9"),
-        ("Erase", "0 / x / e / Backspace / Delete"),
-        ("Undo", "u  or Ctrl+Z   •   redo: r  or Ctrl+R"),
-        ("Tutor", "t names a strategy; t again explains it;"),
-        ("", "t once more shows it on your board"),
-        ("", "a does it for me  •  Esc closes the tutor"),
-        ("Learn", "6 on the title menu: the techniques library"),
-        ("", "d on a technique: a game to practise it"),
-        ("Scroll", "a lesson, or the step the tutor shows:"),
-        ("", "PgUp PgDn or the wheel"),
-        ("", "Home to the top, End to the bottom"),
-        ("New", "N (capital) — fresh puzzle, same level"),
-        ("", "R (capital) — clear the board, start over"),
-        ("Level", "d — change difficulty"),
-        ("Pause", "p, or switch windows — stops the clock"),
-        ("Menu", "m — the title menu; your game waits there"),
-        ("Saves", "automatic — Continue from the title screen"),
-        ("Solved", "w brings the result back after Esc"),
-        ("Quit", "q    •    close popups: Esc"),
-        ("Mouse", "click cells, the number pad, buttons"),
+    type Group = (&'static str, &'static [(&'static str, &'static str)]);
+    const LEFT: [Group; 2] = [
+        (
+            "Solve",
+            &[
+                ("arrows/hjkl", "move"),
+                ("Tab", "next empty cell"),
+                ("Shift+Tab", "the one before"),
+                ("1-9", "fill, or note in notes mode"),
+                ("n", "notes mode on or off"),
+                ("F", "note every digit that fits"),
+                ("f, then 1-9", "find a digit; f again stops"),
+                ("e 0 x Del", "erase"),
+                ("u or Ctrl+Z", "undo"),
+                ("r or Ctrl+R", "redo"),
+            ],
+        ),
+        (
+            "Mouse",
+            &[
+                ("click", "cells, the pad, buttons, keys"),
+                ("wheel", "scroll a lesson"),
+            ],
+        ),
     ];
-    let mut lines: Vec<Line> = vec![
-        Line::from(Span::styled(
-            " Fill every row, column and 3x3 box with 1-9. ",
-            Style::default().fg(INK),
-        )),
-        Line::from(""),
+    const RIGHT: [Group; 3] = [
+        (
+            "Tutor",
+            &[
+                ("t", "name a strategy"),
+                ("t again", "explain it on an example"),
+                ("t once more", "show it on my board"),
+                ("a", "do it for me"),
+                ("Esc", "close the tutor"),
+            ],
+        ),
+        (
+            "Library",
+            &[
+                ("6", "open it, on the title menu"),
+                ("d", "deal a game to practise one"),
+                ("PgUp PgDn", "scroll; Home and End too"),
+            ],
+        ),
+        (
+            "Game (saves itself)",
+            &[
+                ("p", "pause; so does leaving"),
+                ("N", "new puzzle, same level"),
+                ("d", "change level"),
+                ("R", "start this one over"),
+                ("w", "a solved game's result"),
+                ("m", "title menu; your game waits"),
+                ("q", "quit"),
+            ],
+        ),
     ];
-    for (k, v) in rows {
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!(" {k:<6}"),
+    let column = |groups: &[Group]| {
+        let mut lines: Vec<Line> = Vec::new();
+        for &(name, keys) in groups {
+            if !lines.is_empty() {
+                lines.push(Line::from(""));
+            }
+            lines.push(Line::styled(
+                name,
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(format!(" {v}"), Style::default().fg(INK)),
-        ]));
+            ));
+            for &(key, what) in keys {
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("{key:<13}"),
+                        Style::default().fg(INK).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(what, Style::default().fg(INK)),
+                ]));
+            }
+        }
+        lines
+    };
+    let (left, right) = (column(&LEFT), column(&RIGHT));
+    let rows = left.len().max(right.len()) as u16;
+    // The columns, a line and a blank over them, a blank and a line under.
+    let (_, inner) = popup(frame, area, 92, rows + 6, "How to play  (?)");
+    let text = inner.inner(Margin::new(1, 0));
+    let line = |y: u16| Rect::new(text.x, text.y + y, text.width, 1);
+    frame.render_widget(
+        Line::styled(
+            "Fill every row, column and 3x3 box with 1-9.",
+            Style::default().fg(INK),
+        ),
+        line(0),
+    );
+    let half = text.width / 2;
+    for (k, lines) in [left, right].into_iter().enumerate() {
+        let area = Rect::new(text.x + k as u16 * half, text.y + 2, half, rows);
+        frame.render_widget(Paragraph::new(lines), area);
     }
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        " press Esc or click anywhere to close ",
-        Style::default().fg(MUTED),
-    )));
-    let (_, inner) = popup(frame, area, 56, lines.len() as u16 + 2, "How to play  (?)");
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(
+        Line::styled(
+            "press Esc or click anywhere to close",
+            Style::default().fg(MUTED),
+        ),
+        line(rows + 3),
+    );
 }
 
 /// A short note in a `w`-wide popup: `line`, and under it `hint`, muted.
@@ -1074,10 +1177,38 @@ fn draw_title(frame: &mut Frame, area: Rect, app: &App, hits: &mut Vec<Hit>) {
     }
 }
 
+/// What the number keys do just now, over the pad they stand for.
+fn draw_pad_title(frame: &mut Frame, app: &App, game: &Game, x: u16, y: u16) {
+    let (title, colour, hint) = if game.completed {
+        ("Solved", GREEN, "")
+    } else if app.finder == Finder::Asking {
+        ("Find which digit?", ACCENT, "1-9")
+    } else if game.notes_mode {
+        ("✎ Notes", PEN, "n to fill")
+    } else {
+        ("Fill", INK, "n for notes")
+    };
+    let row = Rect::new(x, y, PANEL_W, PAD_TITLE_H);
+    let title = Line::styled(
+        title,
+        Style::default().fg(colour).add_modifier(Modifier::BOLD),
+    );
+    frame.render_widget(Paragraph::new(title), row);
+    let hint = Line::styled(hint, Style::default().fg(MUTED));
+    frame.render_widget(Paragraph::new(hint).alignment(Alignment::Right), row);
+}
+
 /// The number pad: a 3x3 grid of digit buttons.
-fn draw_numpad(frame: &mut Frame, game: &Game, x: u16, y: u16, hits: &mut Vec<Hit>) {
+fn draw_numpad(frame: &mut Frame, app: &App, game: &Game, x: u16, y: u16, hits: &mut Vec<Hit>) {
     let remaining = game.remaining();
-    let sel_val = if game.paused { 0 } else { game.highlight() };
+    let lit = match app.finder {
+        _ if game.paused => 0,
+        Finder::On(d) => d,
+        Finder::Asking => 0,
+        Finder::Off => game.highlight(),
+    };
+    // In notes mode the keys are the pencil's.
+    let pencil = game.notes_mode && !game.completed && app.finder != Finder::Asking;
     for d in 1..=9u8 {
         let col = u16::from(d - 1) % 3;
         let row = u16::from(d - 1) / 3;
@@ -1090,10 +1221,12 @@ fn draw_numpad(frame: &mut Frame, game: &Game, x: u16, y: u16, hits: &mut Vec<Hi
         let left = remaining[usize::from(d)];
         let done = left == 0;
         // The key for the highlighted digit is lit, like its cells.
-        let border = if done {
-            Style::default().fg(GRID_THIN)
-        } else if d == sel_val {
+        let border = if d == lit {
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+        } else if done {
+            Style::default().fg(GRID_THIN)
+        } else if pencil {
+            Style::default().fg(PENCIL_LINE)
         } else {
             Style::default().fg(LINE)
         };
@@ -1104,83 +1237,165 @@ fn draw_numpad(frame: &mut Frame, game: &Game, x: u16, y: u16, hits: &mut Vec<Hi
         let inner = block.inner(r);
         frame.render_widget(block, r);
         push_hit(hits, r, Some(Action::Board(BoardAction::Digit(d))));
-        let label = if done {
-            Line::styled(
-                " ✓ ",
-                Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
-            )
+        let digit = if d == lit {
+            ACCENT
+        } else if done {
+            MUTED
+        } else if pencil {
+            PEN
         } else {
-            Line::from(vec![
-                Span::styled(
-                    format!("{d}"),
-                    Style::default()
-                        .fg(if d == sel_val { ACCENT } else { INK })
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(format!(" {left}"), Style::default().fg(MUTED)),
-            ])
+            INK
         };
+        // How many are left, marked as a count so "7 5" can't read as 75.
+        let (count, count_colour) = if done {
+            (" ✓".to_string(), GREEN)
+        } else {
+            (format!(" x{left}"), MUTED)
+        };
+        let label = Line::from(vec![
+            Span::styled(
+                format!("{d}"),
+                Style::default().fg(digit).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(count, Style::default().fg(count_colour)),
+        ]);
         frame.render_widget(Paragraph::new(label).alignment(Alignment::Center), inner);
     }
 }
 
-/// The action buttons: two columns of four.
-fn draw_buttons(frame: &mut Frame, game: &Game, x: u16, y: u16, hits: &mut Vec<Hit>) {
+/// Under the pad: the latest message, or else what the finder found, in
+/// `area`, ending in "…" when there is more than fits.
+fn draw_message(frame: &mut Frame, app: &App, game: &Game, area: Rect) {
+    let showing_step = app
+        .tutor
+        .as_ref()
+        .is_some_and(|t| t.stage == TutorStage::ShowMe);
+    let (text, colour) = match (game.message(MESSAGE_TTL), app.finder) {
+        (Some(msg), _) => (msg.to_string(), PEN),
+        (None, Finder::On(d)) if !game.paused && !showing_step => {
+            let noted = game.notes.iter().filter(|&&m| m & (1 << d) != 0).count();
+            let text = match noted {
+                0 => format!("{d} isn't in your notes"),
+                1 => format!("{d} is in your notes in 1 cell"),
+                n => format!("{d} is in your notes in {n} cells"),
+            };
+            (text, ACCENT)
+        }
+        _ => return,
+    };
+    let (width, rows) = (usize::from(area.width), usize::from(area.height));
+    let mut lines = tutor::wrap(&text, width);
+    if lines.len() > rows {
+        let rest = lines.split_off(rows - 1).join(" ");
+        lines.push(fit(&rest, width));
+    }
+    let lines: Vec<Line> = lines.into_iter().map(Line::raw).collect();
+    frame.render_widget(
+        Paragraph::new(lines).style(Style::default().fg(colour)),
+        area,
+    );
+}
+
+/// The action buttons, in two columns: the ones for solving, and a row
+/// under them the ones for the game around it.
+fn draw_buttons(frame: &mut Frame, app: &App, game: &Game, x: u16, y: u16, hits: &mut Vec<Hit>) {
+    let notes = (game.notes_mode && !game.completed).then_some(PEN);
+    let find = (app.finder != Finder::Off).then_some(ACCENT);
+    let board = Action::Board;
     let specs = [
-        Button {
-            title: "Notes",
-            hint: if game.notes_mode { "on" } else { "n" },
-            active: game.notes_mode,
-            action: Action::Board(BoardAction::ToggleNotes),
-        },
-        Button {
-            title: "Undo",
-            hint: "u",
-            active: false,
-            action: Action::Board(BoardAction::Undo),
-        },
-        Button {
-            title: "Tutor",
-            hint: "t",
-            active: false,
-            action: Action::Tutor,
-        },
-        Button {
-            title: "Erase",
-            hint: "e",
-            active: false,
-            action: Action::Board(BoardAction::Erase),
-        },
-        Button {
-            title: "New",
-            hint: "N",
-            active: false,
-            action: Action::NewGame,
-        },
-        Button {
-            title: "Level",
-            hint: "d",
-            active: false,
-            action: Action::OpenLevels,
-        },
-        Button {
-            title: "Pause",
-            hint: "p",
-            active: false,
-            action: Action::Pause,
-        },
-        Button {
-            title: "Help",
-            hint: "?",
-            active: false,
-            action: Action::OpenHelp,
-        },
+        ("Notes", "n", notes, board(BoardAction::ToggleNotes)),
+        ("Find", "f", find, board(BoardAction::Find)),
+        ("Undo", "u", None, board(BoardAction::Undo)),
+        ("Redo", "r", None, board(BoardAction::Redo)),
+        ("Erase", "e", None, board(BoardAction::Erase)),
+        ("Tutor", "t", None, Action::Tutor),
+        ("Pause", "p", None, Action::Pause),
+        ("Help", "?", None, Action::OpenHelp),
+        ("New", "N", None, Action::NewGame),
+        ("Level", "d", None, Action::OpenLevels),
     ];
-    for (k, btn) in specs.iter().enumerate() {
+    const { assert!(BTN_ROWS * 2 == 10) };
+    for (k, (title, hint, lit, action)) in specs.into_iter().enumerate() {
         let col = k as u16 % 2;
         let row = k as u16 / 2;
-        let r = Rect::new(x + col * (BTN_W + BTN_GAP), y + row * CELL_H, BTN_W, CELL_H);
-        draw_button(frame, r, btn, hits);
+        let gap = u16::from(row >= SOLVE_ROWS);
+        let r = Rect::new(
+            x + col * (BTN_W + BTN_GAP),
+            y + row * CELL_H + gap,
+            BTN_W,
+            CELL_H,
+        );
+        let btn = Button {
+            title,
+            hint,
+            lit,
+            action,
+        };
+        draw_button(frame, r, &btn, hits);
+    }
+}
+
+/// The keys worth knowing right now, for the line under your board.
+fn footer_keys(app: &App, game: &Game) -> &'static [(&'static str, &'static str)] {
+    if game.completed {
+        return &[
+            ("Enter", "new puzzle"),
+            ("d", "level"),
+            ("w", "result again"),
+            ("m", "menu"),
+            ("?", "help"),
+            ("q", "quit"),
+        ];
+    }
+    if app.finder == Finder::Asking {
+        return &[
+            ("1-9", "the digit to find"),
+            ("arrows", "move"),
+            ("f", "never mind"),
+        ];
+    }
+    let showing_step = app
+        .tutor
+        .as_ref()
+        .is_some_and(|t| t.stage == TutorStage::ShowMe);
+    match (app.finder, game.notes_mode) {
+        (Finder::On(_), false) if !showing_step => &[
+            ("f", "stop finding"),
+            ("arrows", "move"),
+            ("1-9", "fill"),
+            ("n", "notes"),
+            ("Tab", "next empty"),
+            ("u", "undo"),
+            ("t", "tutor"),
+            ("?", "help"),
+        ],
+        (Finder::On(_), true) if !showing_step => &[
+            ("f", "stop finding"),
+            ("1-9", "note on or off"),
+            ("n", "back to filling"),
+            ("Tab", "next empty"),
+            ("u", "undo"),
+            ("?", "help"),
+        ],
+        (_, true) => &[
+            ("1-9", "note on or off"),
+            ("n", "back to filling"),
+            ("F", "fill all notes"),
+            ("Tab", "next empty"),
+            ("u", "undo"),
+            ("?", "help"),
+        ],
+        (_, false) => &[
+            ("arrows", "move"),
+            ("1-9", "fill"),
+            ("n", "notes"),
+            ("f", "find"),
+            ("Tab", "next empty"),
+            ("u", "undo"),
+            ("t", "tutor"),
+            ("?", "help"),
+            ("q", "quit"),
+        ],
     }
 }
 
@@ -1223,8 +1438,7 @@ fn draw_game(
         .filter(|&(_, stage)| stage == TutorStage::ShowMe)
         .map(|(step, _)| step);
 
-    let width = area.right() - ox;
-    let header = header_lines(game, app.stats.level(game.difficulty).best(), width);
+    let header = header_lines(game, app.stats.level(game.difficulty).best());
     draw_header(frame, area, panel, header);
 
     let labels_y = if header_h(area) > 2 { oy - 1 } else { oy };
@@ -1234,17 +1448,30 @@ fn draw_game(
             values: &game.values,
             cands: grid.cands(),
             selected: Some(game.selected),
+            notes_mode: game.notes_mode,
             step,
             stage: EXAMPLE_STAGES - 1,
             frame: GRID_BOX,
         };
         tutor::draw_focus_board(frame, ox, oy, labels_y, &view);
     } else {
-        draw_board(frame, game, ox, oy, labels_y);
+        let found = match app.finder {
+            Finder::On(d) => d,
+            Finder::Off | Finder::Asking => 0,
+        };
+        draw_board(frame, game, found, ox, oy, labels_y);
     }
     push_cell_hits(hits, ox, oy);
 
     let panel_x = panel.x;
+    let under_pad = oy + PANEL_TOP_H;
+    if !matches!(&app.tutor, Some(t) if matches!(t.stage, TutorStage::Explain { .. })) {
+        draw_pad_title(frame, app, game, panel_x, oy);
+        draw_numpad(frame, app, game, panel_x, oy + PAD_TITLE_H, hits);
+        let y = under_pad - PANEL_GROUP_GAP;
+        let area = Rect::new(panel_x, y, panel.width, PANEL_GROUP_GAP);
+        draw_message(frame, app, game, area);
+    }
     let wheel = match &app.tutor {
         // Explaining, the tutor takes the whole side panel (drawn above,
         // beside its example), and keeps it while paused.
@@ -1252,12 +1479,10 @@ fn draw_game(
             tutor::draw_pane_frame(frame, panel);
             None
         }
-        // Otherwise it takes the buttons' place, and the number pad moves
-        // up to the board's top to give it the rest of the board's height.
+        // Otherwise it takes the buttons' place, down to the board's end.
         Some(t) => {
-            draw_numpad(frame, game, panel_x, oy, hits);
-            let pane_y = oy + DIGIT_GRID_H + PANEL_GROUP_GAP;
-            let pane = Rect::new(panel_x, pane_y, panel.width, panel.bottom() - pane_y);
+            let height = panel.bottom() - under_pad;
+            let pane = Rect::new(panel_x, under_pad, panel.width, height);
             // A step that scrolls does so under the wheel anywhere on the
             // side panel, the number pad included, as a lesson does.
             if game.paused {
@@ -1269,31 +1494,12 @@ fn draw_game(
             }
         }
         None => {
-            let panel_y = oy + (BOARD_H - PANEL_H) / 2;
-            draw_numpad(frame, game, panel_x, panel_y, hits);
-            let buttons_y = panel_y + DIGIT_GRID_H + PANEL_GROUP_GAP;
-            draw_buttons(frame, game, panel_x, buttons_y, hits);
+            draw_buttons(frame, app, game, panel_x, under_pad, hits);
             None
         }
     };
 
-    draw_footer(
-        frame,
-        area,
-        panel,
-        &[
-            ("arrows/hjkl", "move"),
-            ("1-9", "fill"),
-            ("n", "notes"),
-            ("u", "undo"),
-            ("r", "redo"),
-            ("t", "tutor"),
-            ("e", "erase"),
-            ("d", "level"),
-            ("?", "help"),
-            ("q", "quit"),
-        ],
-    );
+    draw_footer(frame, area, panel, footer_keys(app, game));
     wheel
 }
 
@@ -1375,6 +1581,7 @@ fn draw_explain(
         values: &example.values,
         cands: &example.cands,
         selected: None,
+        notes_mode: false,
         step: &example.step,
         stage,
         frame: VIOLET,
@@ -1879,17 +2086,20 @@ mod tests {
         let (lines, _) = draw(&app, MIN_W, MIN_H);
         let screen = text(&lines);
         assert!(screen.contains("How to play"));
-        // The tutor: `t` three times, `a`, and Esc, each line whole; then
-        // the library.
+        // Lines from both columns, each whole.
         for want in [
-            "│  Tutor  t names a strategy; t again explains it;",
-            "│         t once more shows it on your board",
-            "│         a does it for me  •  Esc closes the tutor",
-            "│  Learn  6 on the title menu: the techniques library",
-            "│  Scroll a lesson, or the step the tutor shows:",
-            "│         PgUp PgDn or the wheel",
-            "│         Home to the top, End to the bottom",
-            "│         d on a technique: a game to practise it",
+            "1-9          fill, or note in notes mode",
+            "F            note every digit that fits",
+            "f, then 1-9  find a digit; f again stops",
+            "Tab          next empty cell",
+            "t            name a strategy",
+            "t again      explain it on an example",
+            "t once more  show it on my board",
+            "a            do it for me",
+            "6            open it, on the title menu",
+            "d            deal a game to practise one",
+            "PgUp PgDn    scroll; Home and End too",
+            "m            title menu; your game waits  ",
         ] {
             assert!(screen.contains(want), "{want}\n{screen}");
         }
@@ -1909,7 +2119,9 @@ mod tests {
         game.completed = true;
         game.say("Couldn't save stats: disk full");
         let (lines, _) = draw(&app, W, 50);
-        assert!(text(&lines).contains("Couldn't save stats: disk full"));
+        let screen = text(&lines);
+        assert!(screen.contains("Couldn't save stats: disk"), "{screen}");
+        assert!(screen.contains("full"), "wrapped, not cut: {screen}");
     }
 
     #[test]
@@ -1918,9 +2130,12 @@ mod tests {
         let msg = "Couldn't save: Read-only file system (os error 30), and more";
         app.game.as_mut().unwrap().say(msg);
         let (lines, _) = draw(&app, MIN_W, MIN_H);
-        let header = text(&lines[..2]);
-        assert!(header.contains("Couldn't save: Read-only"), "{header}");
-        assert!(header.contains('…'), "a clipped message says so: {header}");
+        // Between the number pad and the buttons.
+        let (_, oy) = board_origin(Rect::new(0, 0, MIN_W, MIN_H));
+        let from = usize::from(oy + PANEL_TOP_H - PANEL_GROUP_GAP);
+        let gap = text(&lines[from..from + usize::from(PANEL_GROUP_GAP)]);
+        assert!(gap.contains("Couldn't save: Read-only"), "{gap}");
+        assert!(gap.contains('…'), "a clipped message says so: {gap}");
     }
 
     #[test]
@@ -2017,6 +2232,117 @@ mod tests {
         assert_eq!((five.symbol(), six.symbol()), ("5", "6"));
         assert_eq!(five.fg, ACCENT);
         assert_eq!(six.fg, NOTE);
+    }
+
+    #[test]
+    fn notes_mode_turns_the_cursor_and_the_pad_amber() {
+        let mut app = app_with_game();
+        app.game.as_mut().unwrap().set_selected(4, 4);
+        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let (x, y) = cell_screen(ox, oy, 4, 4);
+        let pad = |app: &App| {
+            let (_, hits) = draw(app, W, 50);
+            let key = Some(Action::Board(BoardAction::Digit(1)));
+            let r = hits.iter().find(|h| h.action == key).unwrap().rect;
+            screen(app, W, 50)[(r.x, r.y)].fg
+        };
+        let buf = screen(&app, W, 50);
+        assert_eq!(buf[(x, y)].bg, SEL_BG);
+        assert_ne!(buf[(x - 1, y)].fg, PEN);
+        assert_eq!(pad(&app), LINE);
+        app.apply(Action::Board(BoardAction::ToggleNotes));
+        let buf = screen(&app, W, 50);
+        assert_eq!(buf[(x, y)].bg, PENCIL_BG);
+        let round = [(x - 1, y), (x + CELL_W, y), (x, y - 1), (x, y + CELL_H)];
+        for at in round {
+            assert_eq!(buf[at].fg, PEN, "{at:?}");
+        }
+        assert_eq!(pad(&app), PENCIL_LINE);
+        let lines = text(&draw(&app, W, 50).0);
+        assert!(lines.contains("n to fill"), "and says so without colour");
+        // Paused, nothing says where you were.
+        app.pause();
+        assert_ne!(screen(&app, W, 50)[(x - 1, y)].fg, PEN);
+    }
+
+    #[test]
+    fn the_finder_lights_a_digit_and_your_notes_of_it() {
+        let mut app = app_with_game();
+        let game = app.game.as_mut().unwrap();
+        game.toggle_notes_mode();
+        game.set_selected(0, 3);
+        game.enter_digit(5);
+        game.enter_digit(6);
+        game.toggle_notes_mode();
+        game.set_selected(8, 0);
+        app.finder = Finder::On(5);
+        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let buf = screen(&app, W, 50);
+        let at = |r, c| {
+            let (x, y) = cell_screen(ox, oy, r, c);
+            (x, y)
+        };
+        let digit = |r, c| {
+            let (x, y) = at(r, c);
+            &buf[(x + CELL_W / 2, y + CELL_H / 2)]
+        };
+        // Row 0 is 5 3 _ _ 7 _ _ _ _.
+        assert_eq!((digit(0, 0).fg, digit(0, 0).bg), (INK, SAME_BG));
+        assert_eq!((digit(0, 1).fg, digit(0, 1).bg), (NOTE, SURFACE));
+        let (x, y) = at(0, 3);
+        assert_eq!(buf[(x, y)].bg, PAT_BG);
+        assert_eq!(buf[(x + 3, y + 1)].fg, ACCENT, "the 5");
+        assert_eq!(buf[(x + 5, y + 1)].fg, NOTE, "the 6");
+        // An empty cell where a 5 could go says nothing: only your notes do.
+        let (x, y) = at(0, 2);
+        assert_eq!(buf[(x, y)].bg, SURFACE);
+        let lines = text(&draw(&app, W, 50).0);
+        assert!(lines.contains("5 is in your notes in 1"), "{lines}");
+    }
+
+    #[test]
+    fn the_pad_marks_counts_and_keeps_a_finished_digits_number() {
+        let mut app = app_with_game();
+        let game = app.game.as_mut().unwrap();
+        let left = game.remaining()[4];
+        assert!(text(&draw(&app, W, 50).0).contains(&format!("4 x{left}")));
+        let game = app.game.as_mut().unwrap();
+        for i in 0..81 {
+            if game.solution[i] == 4 {
+                game.values[i] = 4;
+            }
+        }
+        assert!(text(&draw(&app, W, 50).0).contains("4 ✓"));
+    }
+
+    #[test]
+    fn the_footer_offers_what_the_keys_do_now_and_fits() {
+        // One row more than the board needs, at the narrowest.
+        let footer = |app: &App| draw(app, MIN_W, MIN_H + 2).0[usize::from(MIN_H + 1)].clone();
+        let whole = |app: &App| {
+            let keys = footer_keys(app, app.game.as_ref().unwrap());
+            let row = footer(app);
+            for (key, what) in keys {
+                assert!(row.contains(&format!("{key} {what}")), "{key} in {row}");
+            }
+            row
+        };
+        let mut app = app_with_game();
+        assert!(whole(&app).contains("1-9 fill"));
+        app.finder = Finder::Asking;
+        assert!(whole(&app).contains("the digit to find"));
+        app.finder = Finder::On(3);
+        assert!(whole(&app).contains("stop finding"));
+        app.game.as_mut().unwrap().toggle_notes_mode();
+        assert!(whole(&app).contains("stop finding"));
+        app.finder = Finder::Off;
+        let row = whole(&app);
+        assert!(row.contains("back to filling") && row.contains("fill all notes"));
+        let game = app.game.as_mut().unwrap();
+        game.values = game.solution;
+        game.completed = true;
+        let row = whole(&app);
+        assert!(!row.contains("undo") && row.contains("new puzzle"), "{row}");
     }
 
     #[test]
@@ -2195,6 +2521,11 @@ mod tests {
             with_overlay(App::new(Store::none()), Overlay::Levels { cursor: 2 }),
         );
         show("game mid-solve".into(), app_mid_solve());
+        for (name, finder) in [("asking", Finder::Asking), ("on", Finder::On(7))] {
+            let mut app = app_mid_solve();
+            app.finder = finder;
+            show(format!("finder {name}"), app);
+        }
         for (presses, name) in [
             (1, "try first"),
             (2, "nudge"),
@@ -2333,7 +2664,7 @@ mod tests {
             all = fnv(&h.to_le_bytes(), all);
         });
         assert_eq!(
-            all, 0x51c2_f5e5_cd97_09e3,
+            all, 0xf16e_35c7_bf5c_49a4,
             "a drawn frame changed; per screen:\n{report}"
         );
     }

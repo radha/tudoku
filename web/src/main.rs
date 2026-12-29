@@ -114,7 +114,7 @@ mod page {
             let (shared, body) = (shared.clone(), body.clone());
             move |e: KeyboardEvent| {
                 // Not while the still view shows, and not for the page's own links and
-                // buttons' own keys: Enter and Space press them.
+                // buttons' own keys: Enter and Space press them, Tab moves between them.
                 if body.class_list().contains("still") {
                     return;
                 }
@@ -131,7 +131,7 @@ mod page {
                     .target()
                     .and_then(|t| t.dyn_into::<Element>().ok())
                     .is_some_and(|t| match t.tag_name().as_str() {
-                        "A" | "BUTTON" => matches!(e.key().as_str(), "Enter" | " "),
+                        "A" | "BUTTON" => matches!(e.key().as_str(), "Enter" | " " | "Tab"),
                         "INPUT" => true,
                         _ => false,
                     });

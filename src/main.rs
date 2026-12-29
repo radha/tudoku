@@ -398,7 +398,7 @@ const SEARCH_POLL: Duration = Duration::from_millis(50);
 struct Shown {
     /// Whole seconds on a running clock.
     secs: Option<u64>,
-    /// Whether a header message was up.
+    /// Whether a message was up.
     message: bool,
 }
 
@@ -417,8 +417,8 @@ impl Shown {
     }
 }
 
-/// The tutor's worked example replaces the whole game header (clock and
-/// message) while it is up, so neither is on screen to go stale. `ui::draw_game`
+/// The tutor's worked example replaces the clock and any message
+/// while it is up, so neither is on screen to go stale. `ui::draw_game`
 /// shows the example only while the game is not paused; paused, the normal
 /// header is drawn again.
 fn header_hidden(app: &App, g: &Game) -> bool {
@@ -563,6 +563,8 @@ fn key_from(
         Ct::PageDown => K::PageDown,
         Ct::Enter => K::Enter,
         Ct::Esc => K::Esc,
+        Ct::Tab => K::Tab,
+        Ct::BackTab => K::BackTab,
         Ct::Backspace => K::Backspace,
         Ct::Delete => K::Delete,
         Ct::F(n) => K::F(n),
@@ -595,7 +597,9 @@ mod tests {
             (Ct::F(1), Cm::NONE, Some((K::F(1), M::NONE))),
             (Ct::PageDown, Cm::SHIFT, Some((K::PageDown, M::SHIFT))),
             (Ct::Esc, Cm::NONE, Some((K::Esc, M::NONE))),
-            (Ct::Tab, Cm::NONE, None),
+            (Ct::Tab, Cm::NONE, Some((K::Tab, M::NONE))),
+            (Ct::BackTab, Cm::SHIFT, Some((K::BackTab, M::SHIFT))),
+            (Ct::Insert, Cm::NONE, None),
         ];
         for (code, mods, want) in cases {
             assert_eq!(key_from(code, mods), want, "{code:?} {mods:?}");

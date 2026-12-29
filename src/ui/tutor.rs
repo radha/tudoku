@@ -16,11 +16,11 @@ use ratatui::{
 };
 
 use super::{
-    ACCENT, BAND_BG, BOARD_H, BRIGHT, CELL_H, CELL_W, DIGIT_GRID_H, DIM, ERR_BG, GREEN, Hit, INK,
-    MUTED, NOTE, NOTE_SEL, PANEL_GROUP_GAP, PAT_BG, RED, SEL_BG, SURFACE, VIOLET, WIDE_DIGITS,
-    badge, cell_screen, draw_grid, draw_labels, popup_block, push_hit, slot,
+    ACCENT, BAND_BG, BOARD_H, BRIGHT, CELL_H, CELL_W, DIM, ERR_BG, GREEN, Hit, INK, MUTED, NOTE,
+    PANEL_TOP_H, PAT_BG, RED, SURFACE, VIOLET, WIDE_DIGITS, badge, cell_screen, cursor_bg,
+    cursor_note, draw_grid, draw_labels, draw_pencil_frame, popup_block, push_hit, slot,
 };
-use crate::app::{Action, EXAMPLE_STAGES, Scroll, Tutor, TutorStage};
+use crate::app::{Action, BoardAction, EXAMPLE_STAGES, Scroll, Tutor, TutorStage};
 use crate::game::Game;
 use crate::logic::{Effect, Link, LinkKind, Role, Step, Technique};
 use crate::sudoku::{Board, CELLS, HOUSES};
@@ -183,7 +183,7 @@ pub(super) fn draw_pane_frame(frame: &mut Frame, area: Rect) {
 
 /// Rows inside the Show me pane's frame: the board's height, less the
 /// number pad over the pane and the gap under the pad.
-const SHOW_ME_ROWS: usize = (BOARD_H - DIGIT_GRID_H - PANEL_GROUP_GAP - 2) as usize;
+const SHOW_ME_ROWS: usize = (BOARD_H - PANEL_TOP_H - 2) as usize;
 
 /// The Show me text as its pane lays it out: the reason, a blank row,
 /// then what the step does, in a window that scrolls when it is too long.
@@ -306,6 +306,11 @@ pub(super) fn draw_pane(
             lines.push(Line::from(""));
             para(&mut lines, words::TRY_FIRST_COST, width, muted);
             vec![
+                key(
+                    "F",
+                    "fill my notes in",
+                    Action::Board(BoardAction::FillNotes),
+                ),
                 key("t", "name a strategy", Action::Tutor),
                 key("Esc", "I'll keep at it", Action::CloseTutor),
             ]
@@ -727,6 +732,8 @@ pub(super) struct FocusView<'a> {
     pub cands: &'a [u16; CELLS],
     /// The cell you have selected, on your own board; none on an example.
     pub selected: Option<(usize, usize)>,
+    /// Digit keys write notes: the cursor is amber.
+    pub notes_mode: bool,
     pub step: &'a Step,
     /// 0 houses and cells, 1 adds marks, links and the placed digits it
     /// reasons from, 2 adds the effect.
@@ -815,7 +822,7 @@ pub(super) fn draw_focus_board(
             // to a cell with the pattern still in view.
             let is_sel = view.selected == Some((r, c));
             let bg = if is_sel {
-                SEL_BG
+                cursor_bg(view.notes_mode)
             } else if struck && removed[i] != 0 {
                 ERR_BG
             } else if pat[i] {
@@ -862,7 +869,11 @@ pub(super) fn draw_focus_board(
                     None => shown,
                 };
                 if wanted && view.cands[i] & bit != 0 {
-                    let fg = if is_sel { NOTE_SEL } else { NOTE };
+                    let fg = if is_sel {
+                        cursor_note(view.notes_mode)
+                    } else {
+                        NOTE
+                    };
                     chip(x, y, d, Style::default().fg(fg).bg(bg));
                 }
             }
@@ -890,6 +901,9 @@ pub(super) fn draw_focus_board(
         }
     }
     draw_grid(buf, ox, oy, view.frame);
+    if let Some(cell) = view.selected.filter(|_| view.notes_mode) {
+        draw_pencil_frame(buf, ox, oy, cell);
+    }
     // The candidates go on after the links and the ring, on top of their
     // lines.
     draw_links(buf, ox, oy, links);
@@ -1020,6 +1034,7 @@ fn draw_ring(buf: &mut Buffer, ox: u16, oy: u16, ring: &[usize]) {
 pub(crate) mod tests {
     use super::*;
     use crate::logic::rc;
+    use crate::ui::{NOTE_SEL, PAD_TITLE_H, SEL_BG};
 
     #[test]
     fn tutor_text_wraps_at_21_columns() {
@@ -1442,8 +1457,8 @@ pub(crate) mod tests {
     fn pane_rows(lines: &[String]) -> Vec<String> {
         let panel = tutor_panel(Rect::new(0, 0, W, 50));
         let x = usize::from(panel.x);
-        let top = usize::from(panel.y + DIGIT_GRID_H + PANEL_GROUP_GAP);
-        let h = usize::from(BOARD_H - DIGIT_GRID_H - PANEL_GROUP_GAP);
+        let top = usize::from(panel.y + PANEL_TOP_H);
+        let h = usize::from(BOARD_H - PANEL_TOP_H);
         lines[top + 1..top + h - 1]
             .iter()
             .map(|l| {
@@ -1535,13 +1550,19 @@ pub(crate) mod tests {
             "{pane}"
         );
         assert!(!names_a_cell(&pane), "{pane}");
-        // The number pad moves up to the board's top to make room.
+        // The number pad stays where it is without the tutor.
         let (_, oy) = board_origin(Rect::new(0, 0, W, 50));
         let pad = hits
             .iter()
             .find(|h| h.action == Some(Action::Board(BoardAction::Digit(1))))
             .unwrap();
-        assert_eq!(pad.rect.y, oy);
+        assert_eq!(pad.rect.y, oy + PAD_TITLE_H);
+        let (_, without) = draw(&app_with_game(), W, 50);
+        assert!(
+            without
+                .iter()
+                .any(|h| h.rect == pad.rect && h.action == pad.action)
+        );
         // Its keys are clickable too.
         for want in [Action::Tutor, Action::CloseTutor] {
             assert!(hits.iter().any(|h| h.action == Some(want)), "{want:?}");
@@ -1644,7 +1665,7 @@ pub(crate) mod tests {
                 lesson_pane(area)
             } else {
                 let panel = tutor_panel(area);
-                let y = panel.y + DIGIT_GRID_H + PANEL_GROUP_GAP;
+                let y = panel.y + PANEL_TOP_H;
                 Rect::new(panel.x, y, panel.width, panel.bottom() - y)
             };
             let corner = lines[usize::from(pane.y)].chars().nth(usize::from(pane.x));
@@ -1763,7 +1784,7 @@ pub(crate) mod tests {
     fn show_me_rows(app: &mut App, at: usize) -> Vec<String> {
         app.lesson_scroll = at;
         let (_, oy) = board_origin(Rect::new(0, 0, MIN_W, MIN_H));
-        let top = usize::from(oy + DIGIT_GRID_H + PANEL_GROUP_GAP) + 1;
+        let top = usize::from(oy + PANEL_TOP_H) + 1;
         let pane = tutor_panel(Rect::new(0, 0, MIN_W, MIN_H));
         rows_in(&draw(app, MIN_W, MIN_H).0, pane)[top..top + SHOW_ME_ROWS].to_vec()
     }
@@ -2392,7 +2413,7 @@ pub(crate) mod tests {
         let lines: Vec<String> = (0..buf.area.height)
             .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect())
             .collect();
-        let top = usize::from(panel.y + DIGIT_GRID_H + PANEL_GROUP_GAP) + 1;
+        let top = usize::from(panel.y + PANEL_TOP_H) + 1;
         let rows = rows_in(&lines, panel);
         assert_eq!(rows[top + 1], wrap(&step.why, width)[0], "{rows:#?}");
         assert!(
