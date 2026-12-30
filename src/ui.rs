@@ -1385,10 +1385,17 @@ fn footer_keys(app: &App, game: &Game) -> &'static [(&'static str, &'static str)
             ("u", "undo"),
             ("?", "help"),
         ],
-        (_, true) => &[
+        (_, true) if game.can_fill_notes() => &[
             ("1-9", "note on or off"),
             ("n", "back to filling"),
             ("F", "fill all notes"),
+            ("Tab", "next empty"),
+            ("u", "undo"),
+            ("?", "help"),
+        ],
+        (_, true) => &[
+            ("1-9", "note on or off"),
+            ("n", "back to filling"),
             ("Tab", "next empty"),
             ("u", "undo"),
             ("?", "help"),
@@ -2373,6 +2380,10 @@ mod tests {
         app.finder = Finder::Off;
         let row = whole(&app);
         assert!(row.contains("back to filling") && row.contains("fill all notes"));
+        // Nothing left to fill: the key isn't offered.
+        assert!(app.game.as_mut().unwrap().fill_notes());
+        let row = whole(&app);
+        assert!(row.contains("back to filling") && !row.contains("fill all notes"));
         let game = app.game.as_mut().unwrap();
         game.values = game.solution;
         game.completed = true;

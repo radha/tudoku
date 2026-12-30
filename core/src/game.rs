@@ -319,28 +319,44 @@ impl Game {
         true
     }
 
+    /// Whether the notes can be filled in: some empty cell has none, and no
+    /// digit is wrong. Front ends offer it only then.
+    pub fn can_fill_notes(&self) -> bool {
+        self.fill_notes_bar().is_none()
+    }
+
+    /// Why the notes can't be filled in, if they can't.
+    fn fill_notes_bar(&self) -> Option<&'static str> {
+        // A wrong digit would keep a right one out of its peers' notes.
+        if (0..CELLS).any(|i| self.values[i] != 0 && !self.is_correct(i)) {
+            return Some("Fix the wrong digit first");
+        }
+        let mut empty = (0..CELLS).filter(|&i| self.values[i] == 0);
+        if empty.all(|i| self.notes[i] != 0) {
+            return Some("Every empty cell has notes already");
+        }
+        None
+    }
+
     /// Note every digit that still fits, going by the placed digits, as one
-    /// edit to undo. The notes are read as the tutor reads them: when only
-    /// a few cells have none, the rest are candidates you may have crossed
-    /// some out of, so only the bare cells are filled; with more to go they
-    /// are pair marks, and every empty cell is noted afresh. True when the
-    /// board changed.
+    /// edit to undo. When only a few cells have none and every other note
+    /// includes its cell's answer, the rest are candidates you may have
+    /// crossed some out of, so only the bare cells are filled; otherwise
+    /// they are pair marks, and every empty cell is noted afresh. Refused,
+    /// saying why, unless `can_fill_notes`. True when the board changed.
     pub fn fill_notes(&mut self) -> bool {
         if !self.running() {
             return false;
         }
-        // A wrong digit would keep a right one out of its peers' notes.
-        if (0..CELLS).any(|i| self.values[i] != 0 && !self.is_correct(i)) {
-            self.say("Fix the wrong digit first");
+        if let Some(why) = self.fill_notes_bar() {
+            self.say(why);
             return false;
         }
         let empty = |i: &usize| self.values[*i] == 0;
-        if (0..CELLS).filter(empty).all(|i| self.notes[i] != 0) {
-            self.say("Every empty cell has notes already");
-            return false;
-        }
         let few = rules::cells_to_note(self);
-        let cells: Vec<usize> = if few.is_empty() {
+        let misses = |i: usize| self.notes[i] != 0 && self.notes[i] & (1 << self.solution[i]) == 0;
+        let marks = (0..CELLS).filter(empty).any(misses);
+        let cells: Vec<usize> = if few.is_empty() || marks {
             (0..CELLS).filter(empty).collect()
         } else {
             few
@@ -864,12 +880,34 @@ mod tests {
         assert_eq!(g.notes[crossed], kept);
     }
 
+    /// Pairs and triples marked nearly everywhere, then everything: a mark
+    /// without its cell's answer shows the notes aren't candidates yet, so
+    /// keeping it would show a hidden single that isn't one.
+    #[test]
+    fn fill_notes_redoes_pair_marks_however_few_cells_are_bare() {
+        let mut g = test_game();
+        assert!(g.can_fill_notes(), "no notes yet");
+        assert!(g.fill_notes());
+        assert!(!g.can_fill_notes(), "nothing left to fill");
+        let full = g.notes;
+        let empty: Vec<usize> = (0..CELLS).filter(|&i| g.values[i] == 0).collect();
+        g.notes[empty[4]] = 1 << (g.solution[empty[4]] % 9 + 1);
+        g.notes[empty[9]] = 0;
+        let before = g.notes;
+        assert!(g.can_fill_notes());
+        assert!(g.fill_notes());
+        assert_eq!(g.notes, full);
+        g.undo();
+        assert_eq!(g.notes, before, "one undo brings the marks back");
+    }
+
     #[test]
     fn fill_notes_waits_for_a_wrong_digit_and_a_running_game() {
         let mut g = test_game();
         let i = g.selected_idx();
         g.enter_digit(g.solution[i] % 9 + 1);
         let before = g.notes;
+        assert!(!g.can_fill_notes());
         assert!(!g.fill_notes());
         assert_eq!(g.notes, before);
         g.undo();
