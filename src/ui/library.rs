@@ -12,8 +12,8 @@ use ratatui::{
 
 use super::tutor::{heading, stage_line};
 use super::{
-    ACCENT, BRIGHT, GREEN, Hit, INK, LINE, MUTED, SEL_BG, badge, draw_explain, layout_top,
-    lesson_pane, origin_of, popup, push_hit,
+    ACCENT, BRIGHT, GRID_BOX, Hit, INK, LINE, MUTED, SEL_BG, badge, brand, draw_explain,
+    layout_top, lesson_pane, level_bars, origin_of, popup, push_hit,
 };
 use crate::app::Action;
 use crate::deal::{Difficulty, level_of};
@@ -73,9 +73,9 @@ pub(super) fn draw_library(
 /// The header's first line: the TUDOKU and LIBRARY badges, then `rest`.
 fn badges(rest: Span<'static>) -> Line<'static> {
     Line::from(vec![
-        Span::styled(" TUDOKU ", badge(ACCENT)),
+        brand(),
         Span::raw("  "),
-        Span::styled(" LIBRARY ", badge(GREEN)),
+        Span::styled(" LIBRARY ", badge(GRID_BOX)),
         rest,
     ])
 }
@@ -112,10 +112,12 @@ fn draw_map(frame: &mut Frame, area: Rect, at: Technique, covered: bool, hits: &
     for (level, techniques) in Difficulty::ALL.iter().zip(&columns) {
         let name = level.name().to_uppercase();
         let count = format!(" {}", techniques.len());
-        let pad = col_w.saturating_sub(name.len() + count.len());
+        let pad = col_w.saturating_sub(6 + name.len() + count.len());
+        headings.extend(level_bars(*level, INK));
+        headings.push(Span::raw(" "));
         headings.push(Span::styled(
             name,
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(INK).add_modifier(Modifier::BOLD),
         ));
         headings.push(Span::styled(format!("{count}{}", " ".repeat(pad)), muted));
         rules.push(Span::styled(
@@ -409,6 +411,8 @@ mod tests {
         assert!(!library.iter().any(|l| l.contains("more")), "fits");
         let skip = [
             "TUDOKU",
+            "EXAMPLE",
+            "try it myself",
             "show me",
             "back to solving",
             "other techniques",

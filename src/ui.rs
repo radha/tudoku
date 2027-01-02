@@ -19,7 +19,7 @@ use crate::app::{
 };
 use crate::deal::Difficulty;
 use crate::game::Game;
-use crate::sudoku::{box_of, idx};
+use crate::sudoku::{CELLS, box_of, idx};
 use crate::tutor::{Advice, examples};
 
 mod library;
@@ -32,12 +32,29 @@ pub(crate) mod tutor;
 // ANSI palette can't bleed through. Nothing uses the terminal's DIM
 // attribute either: it halves contrast unpredictably, so secondary text
 // gets its own readable color instead.
+//
+// Each hue has one job, the same as in Gridsage, tudoku's Android twin, so
+// a color can be read without its label:
+// - cyan (ACCENT): the tutor, its words, and what a pattern turns on
+// - violet (VIOLET): a pattern's second part, and nothing else
+// - blue (SEL_BG, SAME_BG, LIT, LIT_BG): where you are, the digit you are
+//   looking at, and the button to press next
+// - amber (PEN, PENCIL_*): what you put in
+// - green (GREEN): right: solved, placed, a new best
+// - red (RED, ERR_BG): wrong, removed or lost
+// Levels have no hue: `level_bars` counts them out instead.
 
 // Surfaces, darkest first.
 const BG: Color = Color::Rgb(13, 15, 22);
 const SURFACE: Color = Color::Rgb(21, 24, 34);
 const POPUP_BG: Color = Color::Rgb(27, 31, 45);
-const PEER_BG: Color = Color::Rgb(33, 39, 57);
+/// Every other box of your board, beside SURFACE, so a box reads as a block
+/// and its lines can be quiet.
+const BOX_BG: Color = Color::Rgb(27, 31, 45);
+/// The cursor's row, column and box, on either of those.
+const CROSS_BG: Color = Color::Rgb(40, 47, 69);
+/// A cell the lit digit could go in, by your notes.
+const LIT_BG: Color = Color::Rgb(30, 46, 88);
 const SAME_BG: Color = Color::Rgb(39, 58, 104);
 const ERR_BG: Color = Color::Rgb(74, 27, 38);
 const SEL_BG: Color = Color::Rgb(40, 84, 196);
@@ -46,14 +63,24 @@ const SEL_BG: Color = Color::Rgb(40, 84, 196);
 const GRID_THIN: Color = Color::Rgb(46, 53, 72);
 const LINE: Color = Color::Rgb(74, 84, 110);
 const GRID_BOX: Color = Color::Rgb(128, 140, 170);
+/// The frame and box lines of your board.
+const BOARD_LINE: Color = Color::Rgb(102, 114, 143);
 
 // Text.
 const INK: Color = Color::Rgb(236, 239, 245);
 const BRIGHT: Color = Color::Rgb(255, 255, 255);
 const MUTED: Color = Color::Rgb(142, 152, 178);
-// Notes sit well below the placed digits, so the two never read alike,
-// but stay readable (4.3:1) on the selected cell's row, column and box.
-const NOTE: Color = Color::Rgb(128, 138, 168);
+// Notes sit below the placed digits, so the two never read alike, but stay
+// readable on the selected cell's row, column and box.
+const NOTE: Color = MUTED;
+/// Notes where three digits fit, and where one or two do: the fewer, the
+/// brighter, as pairs, wings and rectangles start in the sparest cells.
+const NOTE_THREE: Color = Color::Rgb(184, 194, 220);
+const NOTE_FEW: Color = Color::Rgb(232, 238, 252);
+/// The lit digit's notes, the frames round its placed copies, and its key.
+const LIT: Color = Color::Rgb(140, 182, 255);
+/// A placed digit that steps back: out of the light, or all nine in.
+const FAINT: Color = Color::Rgb(104, 114, 142);
 // ...but the selected cell's bright fill would swallow that gray.
 const NOTE_SEL: Color = Color::Rgb(200, 216, 252);
 const PEN: Color = Color::Rgb(255, 196, 92);
@@ -71,7 +98,7 @@ const RED: Color = Color::Rgb(255, 112, 112);
 const VIOLET: Color = Color::Rgb(176, 140, 255);
 // The tutor's pattern board: placed digits that don't matter, the cells a
 // pattern is built on, and the houses it looks along.
-const DIM: Color = Color::Rgb(66, 74, 96);
+const DIM: Color = Color::Rgb(94, 104, 132);
 const PAT_BG: Color = Color::Rgb(22, 52, 64);
 const BAND_BG: Color = Color::Rgb(27, 33, 50);
 
@@ -307,16 +334,33 @@ fn grid_glyph(gx: u16, gy: u16) -> Option<(char, bool)> {
     Some((glyph, heavy_v || heavy_h))
 }
 
-/// The grid lines of the board at `(ox, oy)`, on its own surface: the
-/// box lines and the frame in `heavy`.
-fn draw_grid(buf: &mut Buffer, ox: u16, oy: u16, heavy: Color) {
+/// The ground of the box that cell `(row, col)` is in: the boxes alternate
+/// in tone, so each reads as a block.
+fn box_bg(row: usize, col: usize) -> Color {
+    if (row / 3 + col / 3).is_multiple_of(2) {
+        SURFACE
+    } else {
+        BOX_BG
+    }
+}
+
+/// The grid lines of the board at `(ox, oy)`, the box lines and the frame
+/// in `heavy`. The thin ones lie on their box's ground when the boxes are
+/// `toned`, as on your own board, else all on SURFACE.
+fn draw_grid(buf: &mut Buffer, ox: u16, oy: u16, heavy: Color, toned: bool) {
     for gy in 0..BOARD_H {
         for gx in 0..BOARD_W {
             if let Some((glyph, thick)) = grid_glyph(gx, gy) {
+                let (row, col) = (gy / (CELL_H + 1), gx / (CELL_W + 1));
+                let bg = if toned && !thick {
+                    box_bg(row.into(), col.into())
+                } else {
+                    SURFACE
+                };
                 buf[(ox + gx, oy + gy)]
                     .set_char(glyph)
                     .set_fg(if thick { heavy } else { GRID_THIN })
-                    .set_bg(SURFACE);
+                    .set_bg(bg);
             }
         }
     }
@@ -324,13 +368,13 @@ fn draw_grid(buf: &mut Buffer, ox: u16, oy: u16, heavy: Color) {
 
 /// The row numbers left of the board and the column numbers on row
 /// `labels_y`: the one above the board, or on a short terminal the
-/// board's own top edge, so they go on after the grid. The `lit` cell's
-/// row and column numbers light up, to find your place.
-fn draw_labels(buf: &mut Buffer, ox: u16, oy: u16, labels_y: u16, lit: Option<(usize, usize)>) {
-    let (lit_r, lit_c) = lit.unzip();
+/// board's own top edge, so they go on after the grid. The numbers of every
+/// `lit` cell's row and column stand out in `hue`, to find your place, or
+/// the cells a step names.
+fn draw_labels(buf: &mut Buffer, ox: u16, oy: u16, labels_y: u16, lit: &[usize], hue: Color) {
     let style = |on: bool| {
         if on {
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+            Style::default().fg(hue).add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(MUTED)
         }
@@ -341,10 +385,10 @@ fn draw_labels(buf: &mut Buffer, ox: u16, oy: u16, labels_y: u16, lit: Option<(u
         let number = char::from(b'1' + k as u8);
         buf[(ox - 1, y + CELL_H / 2)]
             .set_char(number)
-            .set_style(style(lit_r == Some(k)));
+            .set_style(style(lit.iter().any(|i| i / 9 == k)));
         buf[(x + CELL_W / 2, labels_y)]
             .set_char(number)
-            .set_style(style(lit_c == Some(k)));
+            .set_style(style(lit.iter().any(|i| i % 9 == k)));
     }
 }
 
@@ -358,17 +402,18 @@ fn cursor_note(notes_mode: bool) -> Color {
     if notes_mode { PENCIL_NOTE } else { NOTE_SEL }
 }
 
-/// Notes mode's frame: the grid lines round the selected cell in amber.
-fn draw_pencil_frame(buf: &mut Buffer, ox: u16, oy: u16, (row, col): (usize, usize)) {
+/// The grid lines round a cell in `hue`: amber for the cursor in notes mode,
+/// blue for a placed copy of the lit digit.
+fn draw_cell_frame(buf: &mut Buffer, ox: u16, oy: u16, (row, col): (usize, usize), hue: Color) {
     let (x, y) = cell_screen(ox, oy, row, col);
     let (left, top, right, bottom) = (x - 1, y - 1, x + CELL_W, y + CELL_H);
     for gx in left..=right {
-        buf[(gx, top)].set_fg(PEN);
-        buf[(gx, bottom)].set_fg(PEN);
+        buf[(gx, top)].set_fg(hue);
+        buf[(gx, bottom)].set_fg(hue);
     }
     for gy in y..bottom {
-        buf[(left, gy)].set_fg(PEN);
-        buf[(right, gy)].set_fg(PEN);
+        buf[(left, gy)].set_fg(hue);
+        buf[(right, gy)].set_fg(hue);
     }
 }
 
@@ -410,37 +455,45 @@ const _: () = assert!(DIGIT_GRID_W == BTN_GRID_W);
 
 /// Your board, its row and column numbers lit at the selected cell unless
 /// paused; `labels_y` is the row for the column numbers (see `draw_labels`).
-/// With the finder on a digit, that digit and your notes of it stand out
-/// and everything else steps back.
+/// With a digit lit, the cells it could go in by your notes fill, its placed
+/// copies get a frame, and everything else steps back. A solved board lets
+/// go: no cursor, no cross, no light.
 fn draw_board(frame: &mut Frame, game: &Game, found: u8, ox: u16, oy: u16, labels_y: u16) {
     let buf = frame.buffer_mut();
-    let sel_val = if found != 0 { found } else { game.highlight() };
+    let done = game.completed;
+    let sel_val = match found {
+        _ if done => 0,
+        0 => game.highlight(),
+        d => d,
+    };
     let (sel_r, sel_c) = game.selected;
+    let remaining = game.remaining();
 
     // Cell interiors.
     for r in 0..9 {
         for c in 0..9 {
             let i = idx(r, c);
             let (x, y) = cell_screen(ox, oy, r, c);
-            let is_sel = r == sel_r && c == sel_c;
-            let peer =
-                !is_sel && (r == sel_r || c == sel_c || box_of(r, c) == box_of(sel_r, sel_c));
+            let is_sel = !done && r == sel_r && c == sel_c;
+            let peer = !done
+                && !is_sel
+                && (r == sel_r || c == sel_c || box_of(r, c) == box_of(sel_r, sel_c));
             let same_val = !is_sel && sel_val != 0 && game.values[i] == sel_val;
             let err = game.values[i] != 0 && game.cell_error(i);
             let bg = if game.paused {
-                SURFACE
+                box_bg(r, c)
             } else if is_sel {
                 cursor_bg(game.notes_mode)
             } else if err {
                 ERR_BG
-            } else if same_val {
+            } else if same_val && found == 0 {
                 SAME_BG
             } else if found != 0 && game.notes[i] & (1 << found) != 0 {
-                PAT_BG
+                LIT_BG
             } else if found == 0 && peer {
-                PEER_BG
+                CROSS_BG
             } else {
-                SURFACE
+                box_bg(r, c)
             };
             buf.set_style(Rect::new(x, y, CELL_W, CELL_H), Style::default().bg(bg));
             if game.paused {
@@ -449,21 +502,31 @@ fn draw_board(frame: &mut Frame, game: &Game, found: u8, ox: u16, oy: u16, label
             let ym = y + CELL_H / 2;
             let v = game.values[i];
             if v != 0 {
+                // Out of the light, or all nine in: nothing more to find
+                // there.
+                let finished = !done && remaining[usize::from(v)] == 0;
+                let back = !is_sel && !err && !same_val && (found != 0 || finished);
                 let fg = match (is_sel, err, game.given[i]) {
                     (true, false, false) => PEN_SEL,
                     (true, ..) => BRIGHT,
                     (false, true, _) => RED,
-                    _ if found != 0 && !same_val => NOTE,
+                    _ if back => FAINT,
                     (false, false, true) => INK,
                     (false, false, false) => PEN,
                 };
                 // Fullwidth digits fill two columns, so they draw a size up
-                // from the one-column pencil marks.
+                // from the one-column pencil marks. Given ones are heavier
+                // than yours, so the two differ in more than color.
+                let weight = if game.given[i] && !back {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                };
                 buf.set_string(
                     x + CELL_W / 2,
                     ym,
                     WIDE_DIGITS[usize::from(v)],
-                    Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD),
+                    Style::default().fg(fg).bg(bg).add_modifier(weight),
                 );
                 // Conflict marker: duplicates show even without color.
                 if err {
@@ -478,15 +541,17 @@ fn draw_board(frame: &mut Frame, game: &Game, found: u8, ox: u16, oy: u16, label
                 // Pencil marks as a 3x3 mini-grid, centered on the value
                 // spot. Marks for the highlighted digit stand out, to show
                 // where it can still go.
-                let note_style = Style::default()
-                    .fg(if is_sel {
-                        cursor_note(game.notes_mode)
-                    } else {
-                        NOTE
-                    })
-                    .bg(bg);
+                let note = match game.notes[i].count_ones() {
+                    _ if is_sel => cursor_note(game.notes_mode),
+                    _ if found != 0 && bg != LIT_BG => DIM,
+                    _ if found != 0 => NOTE,
+                    1 | 2 => NOTE_FEW,
+                    3 => NOTE_THREE,
+                    _ => NOTE,
+                };
+                let note_style = Style::default().fg(note).bg(bg);
                 let match_style = Style::default()
-                    .fg(if is_sel { BRIGHT } else { ACCENT })
+                    .fg(if is_sel { BRIGHT } else { LIT })
                     .bg(bg)
                     .add_modifier(Modifier::BOLD);
                 for d in 1..=9u8 {
@@ -510,12 +575,19 @@ fn draw_board(frame: &mut Frame, game: &Game, found: u8, ox: u16, oy: u16, label
         }
     }
 
-    draw_grid(buf, ox, oy, GRID_BOX);
-    if game.notes_mode && !game.paused {
-        draw_pencil_frame(buf, ox, oy, game.selected);
+    draw_grid(buf, ox, oy, BOARD_LINE, true);
+    let live = !game.paused && !done;
+    if live && found != 0 {
+        for i in (0..CELLS).filter(|&i| game.values[i] == found && !game.cell_error(i)) {
+            draw_cell_frame(buf, ox, oy, (i / 9, i % 9), LIT);
+        }
     }
-    let lit = (!game.paused).then_some(game.selected);
-    draw_labels(buf, ox, oy, labels_y, lit);
+    if live && game.notes_mode {
+        draw_cell_frame(buf, ox, oy, game.selected, PEN);
+    }
+    let here = [game.selected_idx()];
+    let lit = if live { &here[..] } else { &[] };
+    draw_labels(buf, ox, oy, labels_y, lit, LIT);
 }
 
 // ------------------------------------------------------------ widgets
@@ -555,12 +627,22 @@ fn draw_button(frame: &mut Frame, rect: Rect, btn: &Button, hits: &mut Vec<Hit>)
     frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), inner);
 }
 
-/// "best 08:12", or a dash before the first tutor-free solve.
+/// "best 08:12", or nothing before the first tutor-free solve.
 fn best_label(best: Option<Duration>) -> String {
-    best.map_or_else(
-        || "best —".to_string(),
-        |t| format!("best {}", format_time(t)),
-    )
+    best.map_or_else(String::new, |t| format!("best {}", format_time(t)))
+}
+
+/// A level as five bars, one heavy for Easy up to five for Zen: a level is
+/// counted, not told by a color. The heavy ones are in `ink`.
+fn level_bars(level: Difficulty, ink: Color) -> [Span<'static>; 2] {
+    const HEAVY: &str = "┃┃┃┃┃";
+    const LIGHT: &str = "│││││";
+    // Three bytes a bar.
+    let on = 3 * (level.index() + 1);
+    [
+        Span::styled(&HEAVY[..on], Style::default().fg(ink)),
+        Span::styled(&LIGHT[on..], Style::default().fg(LINE)),
+    ]
 }
 
 /// `text` cut to `width` columns, ending in "…" when it had to be cut.
@@ -571,6 +653,15 @@ fn fit(text: &str, width: usize) -> String {
     let mut out: String = text.chars().take(width.saturating_sub(1)).collect();
     out.push('…');
     out
+}
+
+/// The game's name, as every header starts.
+fn brand() -> Span<'static> {
+    let style = Style::default()
+        .fg(BRIGHT)
+        .bg(SEL_BG)
+        .add_modifier(Modifier::BOLD);
+    Span::styled(" TUDOKU ", style)
 }
 
 /// A solid badge in `fill`, its text dark and bold.
@@ -586,18 +677,21 @@ fn header_lines(game: &Game, best: Option<Duration>) -> (Line<'static>, Line<'st
     let diff = game.difficulty;
     let (done, total) = game.progress();
     let filled = done * BAR_W / total.max(1);
+    let [on, off] = level_bars(diff, INK);
     let top = Line::from(vec![
-        Span::styled(" TUDOKU ", badge(ACCENT)),
-        Span::raw("  "),
+        brand(),
+        Span::raw("   "),
+        on,
+        off,
         Span::styled(
             format!(" {} ", diff.name()),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(INK).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             format!("{}   ", diff.blurb()),
             Style::default().fg(MUTED).add_modifier(Modifier::ITALIC),
         ),
-        Span::styled(best_label(best), Style::default().fg(PEN)),
+        Span::styled(best_label(best), Style::default().fg(INK)),
     ]);
     let bottom = if game.completed {
         Line::from(vec![
@@ -645,28 +739,43 @@ fn stats_line(
             format!("🎓 {}   ", game.tutor_used),
             Style::default().fg(MUTED),
         ),
-        Span::styled(&BAR[..3 * filled], Style::default().fg(ACCENT)),
+        Span::styled(&BAR[..3 * filled], Style::default().fg(GREEN)),
         Span::styled(&BAR[..3 * empty], Style::default().fg(GRID_THIN)),
         Span::styled(format!(" {done}/{total}   "), Style::default().fg(MUTED)),
         notes,
     ])
 }
 
-fn popup_block(title: &str) -> Block<'static> {
+/// A popup's or a pane's frame, titled: in `hue` when the color says
+/// something (the tutor, a solve), or quiet with an INK title.
+fn popup_block(title: &str, hue: Color) -> Block<'static> {
+    let border = if hue == INK { GRID_BOX } else { hue };
     Block::default()
         .title(Span::styled(
             format!(" {title} "),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(hue).add_modifier(Modifier::BOLD),
         ))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(ACCENT))
+        .border_style(Style::default().fg(border))
         .style(Style::default().bg(POPUP_BG).fg(INK))
 }
 
 /// Clear a centered `w`x`h` box, frame it, and return `(frame, content)`
 /// where content is the inside with one column of padding.
 fn popup(frame: &mut Frame, area: Rect, w: u16, h: u16, title: &str) -> (Rect, Rect) {
+    popup_in(frame, area, w, h, title, INK)
+}
+
+/// `popup`, its frame in `hue`.
+fn popup_in(
+    frame: &mut Frame,
+    area: Rect,
+    w: u16,
+    h: u16,
+    title: &str,
+    hue: Color,
+) -> (Rect, Rect) {
     let r = centered_rect(area, w, h);
     frame.render_widget(Clear, r);
     // A two-column glyph (a board digit) just left of the popup would
@@ -680,14 +789,14 @@ fn popup(frame: &mut Frame, area: Rect, w: u16, h: u16, title: &str) -> (Rect, R
             }
         }
     }
-    let block = popup_block(title);
+    let block = popup_block(title, hue);
     let inner = block.inner(r).inner(Margin::new(1, 0));
     frame.render_widget(block, r);
     (r, inner)
 }
 
 /// Text width of one level-menu row.
-const MENU_TEXT_W: usize = 60;
+const MENU_TEXT_W: usize = 66;
 
 /// What the title menu's Library and Stats rows say they are.
 const LIBRARY_BLURB: &str = "Every strategy, with a worked example";
@@ -733,6 +842,8 @@ fn draw_levels_menu(
     for (i, &row) in rows.iter().enumerate() {
         let sel = i == cursor;
         let marker = if sel { "▶" } else { " " };
+        // What comes before a level's bars, and after them.
+        let mut head = String::new();
         let (text, action) = match row {
             MenuRow::Continue => {
                 let Some(g) = &app.resume else { continue };
@@ -746,12 +857,8 @@ fn draw_levels_menu(
             }
             MenuRow::Level(d) => {
                 let best = best_label(app.stats.level(d).best());
-                let text = format!(
-                    " {marker} {}. {:<6}  {:<31}  {best:>12}",
-                    d.index() + 1,
-                    d.name(),
-                    d.blurb(),
-                );
+                head = format!(" {marker} {}. ", d.index() + 1);
+                let text = format!(" {:<6}  {:<31}  {best:>12}", d.name(), d.blurb());
                 (text, Action::StartLevel(d))
             }
             MenuRow::Library => {
@@ -768,13 +875,18 @@ fn draw_levels_menu(
                 (text, Action::OpenStats)
             }
         };
-        lines.push(Line::styled(
-            format!("{text:<MENU_TEXT_W$}"),
-            Style::default()
-                .fg(if sel { BRIGHT } else { INK })
-                .bg(if sel { SEL_BG } else { POPUP_BG })
-                .add_modifier(Modifier::BOLD),
-        ));
+        let style = Style::default()
+            .fg(if sel { BRIGHT } else { INK })
+            .bg(if sel { SEL_BG } else { POPUP_BG })
+            .add_modifier(Modifier::BOLD);
+        let mut spans = vec![Span::raw(head)];
+        if let MenuRow::Level(d) = row {
+            spans.extend(level_bars(d, if sel { BRIGHT } else { INK }));
+        }
+        spans.push(Span::raw(text));
+        let used: usize = spans.iter().map(Span::width).sum();
+        spans.push(Span::raw(" ".repeat(MENU_TEXT_W.saturating_sub(used))));
+        lines.push(Line::from(spans).style(style));
         let y = inner.y + lines.len() as u16 - 1;
         push_hit(hits, Rect::new(r.x + 1, y, r.width - 2, 1), Some(action));
     }
@@ -798,7 +910,8 @@ fn draw_help(frame: &mut Frame, area: Rect) {
                 ("1-9", "fill, or note in notes mode"),
                 ("n", "notes mode on or off"),
                 ("F", "note every digit that fits"),
-                ("f, then 1-9", "find a digit; f again stops"),
+                ("f, then 1-9", "light a digit; f again stops"),
+                ("Enter", "light the digit you are on"),
                 ("e 0 x Del", "erase"),
                 ("u or Ctrl+Z", "undo"),
                 ("r or Ctrl+R", "redo"),
@@ -808,6 +921,7 @@ fn draw_help(frame: &mut Frame, area: Rect) {
             "Mouse",
             &[
                 ("click", "cells, the pad, buttons, keys"),
+                ("", "a placed digit lights it"),
                 ("wheel", "scroll a lesson"),
             ],
         ),
@@ -818,7 +932,9 @@ fn draw_help(frame: &mut Frame, area: Rect) {
             &[
                 ("t", "name a strategy"),
                 ("t again", "explain it on an example"),
+                ("Enter", "try it myself, from there"),
                 ("t once more", "show it on my board"),
+                ("b", "explain it again"),
                 ("a", "do it for me"),
                 ("Esc", "close the tutor"),
             ],
@@ -852,7 +968,9 @@ fn draw_help(frame: &mut Frame, area: Rect) {
             }
             lines.push(Line::styled(
                 name,
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(INK)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
             ));
             for &(key, what) in keys {
                 lines.push(Line::from(vec![
@@ -933,12 +1051,15 @@ fn popup_buttons(frame: &mut Frame, r: Rect, labels: [Line<'static>; 2]) -> [Rec
 
 /// Returns the popup's frame and its two buttons.
 fn draw_won(frame: &mut Frame, area: Rect, game: &Game, app: &App) -> (Rect, Rect, Rect) {
-    let (r, inner) = popup(frame, area, 48, 13, "Solved!");
+    let (r, inner) = popup_in(frame, area, 48, 13, "Solved!", GREEN);
     let best = app.stats.level(game.difficulty).best();
     let record = if app.new_best {
+        let was = app
+            .previous_best
+            .map_or_else(String::new, |t| format!(" (was {})", format_time(t)));
         Line::styled(
-            "★ New best time! ★",
-            Style::default().fg(PEN).add_modifier(Modifier::BOLD),
+            format!("★ New best time!{was} ★"),
+            Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
         )
     } else if game.tutor_used > 0 {
         Line::styled(
@@ -977,7 +1098,7 @@ fn draw_won(frame: &mut Frame, area: Rect, game: &Game, app: &App) -> (Rect, Rec
         [
             Line::styled(
                 " ↻ New ",
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                Style::default().fg(LIT).add_modifier(Modifier::BOLD),
             ),
             Line::styled(" ◈ Levels ", Style::default().fg(INK)),
         ],
@@ -1028,38 +1149,53 @@ fn draw_confirm(frame: &mut Frame, area: Rect, app: &App, ask: Ask) -> (Rect, Re
             Span::styled(what, Style::default().fg(INK)),
         ])
     };
-    let [yes, no] = popup_buttons(frame, r, [key("y", " Yes", RED), key("n", " No", ACCENT)]);
+    let [yes, no] = popup_buttons(frame, r, [key("y", " Yes", RED), key("n", " No", LIT)]);
     (r, yes, no)
 }
 
 /// Each level's record: solves, best and average times, and streaks.
 fn draw_stats(frame: &mut Frame, area: Rect, app: &App) {
-    let head = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD);
-    let time = |t: Option<Duration>| t.map_or_else(|| "—".to_string(), format_time);
+    let muted = Style::default().fg(MUTED);
+    let time = |t: Option<Duration>| t.map_or_else(String::new, format_time);
     let mut lines = vec![
         Line::from(""),
         Line::styled(
             format!(
-                " {:<7}{:>7}{:>10}{:>10}{:>8}{:>8}",
-                "Level", "Solved", "Best", "Average", "Streak", "Most"
+                " {:<13}{:>7}{:>10}{:>10}{:>8}{:>8}",
+                "", "Solved", "Best", "Average", "Streak", "Most"
             ),
-            head,
+            muted,
         ),
     ];
     for level in Difficulty::ALL {
         let s = app.stats.level(level);
-        lines.push(Line::styled(
-            format!(
-                " {:<7}{:>7}{:>10}{:>10}{:>8}{:>8}",
-                level.name(),
-                s.solved,
-                time(s.best()),
-                time(s.average()),
-                s.streak,
-                s.best_streak,
+        // A level never solved has no streak to speak of.
+        let streak = |n: u32| {
+            if s.solved > 0 {
+                n.to_string()
+            } else {
+                String::new()
+            }
+        };
+        let [on, off] = level_bars(level, INK);
+        let bold = Style::default().fg(INK).add_modifier(Modifier::BOLD);
+        lines.push(Line::from(vec![
+            Span::raw(" "),
+            on,
+            off,
+            Span::styled(format!(" {:<7}", level.name()), bold),
+            Span::styled(
+                format!(
+                    "{:>7}{:>10}{:>10}{:>8}{:>8}",
+                    s.solved,
+                    time(s.best()),
+                    time(s.average()),
+                    streak(s.streak),
+                    streak(s.best_streak),
+                ),
+                Style::default().fg(INK),
             ),
-            Style::default().fg(INK),
-        ));
+        ]));
     }
     lines.extend([
         Line::from(""),
@@ -1077,7 +1213,7 @@ fn draw_stats(frame: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(MUTED),
         ),
     ]);
-    let (_, inner) = popup(frame, area, 56, lines.len() as u16 + 2, "Stats");
+    let (_, inner) = popup(frame, area, 62, lines.len() as u16 + 2, "Stats");
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
@@ -1161,7 +1297,7 @@ fn draw_title(frame: &mut Frame, area: Rect, app: &App, hits: &mut Vec<Hit>) {
     let title = vec![
         Line::styled(
             "T U D O K U",
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(INK).add_modifier(Modifier::BOLD),
         ),
         Line::styled(
             "offline sudoku for your terminal",
@@ -1185,7 +1321,7 @@ fn draw_pad_title(frame: &mut Frame, app: &App, game: &Game, x: u16, y: u16) {
     let (title, colour, hint) = if game.completed {
         ("Solved", GREEN, "")
     } else if app.finder == Finder::Asking {
-        ("Find which digit?", ACCENT, "1-9")
+        ("Find which digit?", LIT, "1-9")
     } else if game.notes_mode {
         ("✎ Notes", PEN, "n to fill")
     } else {
@@ -1205,7 +1341,7 @@ fn draw_pad_title(frame: &mut Frame, app: &App, game: &Game, x: u16, y: u16) {
 fn draw_numpad(frame: &mut Frame, app: &App, game: &Game, x: u16, y: u16, hits: &mut Vec<Hit>) {
     let remaining = game.remaining();
     let lit = match app.finder {
-        _ if game.paused => 0,
+        _ if !game.running() => 0,
         Finder::On(d) => d,
         Finder::Asking => 0,
         Finder::Off => game.highlight(),
@@ -1225,7 +1361,7 @@ fn draw_numpad(frame: &mut Frame, app: &App, game: &Game, x: u16, y: u16, hits: 
         let done = left == 0;
         // The key for the highlighted digit is lit, like its cells.
         let border = if d == lit {
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+            Style::default().fg(LIT).add_modifier(Modifier::BOLD)
         } else if done {
             Style::default().fg(GRID_THIN)
         } else if pencil {
@@ -1241,9 +1377,9 @@ fn draw_numpad(frame: &mut Frame, app: &App, game: &Game, x: u16, y: u16, hits: 
         frame.render_widget(block, r);
         push_hit(hits, r, Some(Action::Board(BoardAction::Digit(d))));
         let digit = if d == lit {
-            ACCENT
+            LIT
         } else if done {
-            MUTED
+            DIM
         } else if pencil {
             PEN
         } else {
@@ -1266,6 +1402,11 @@ fn draw_numpad(frame: &mut Frame, app: &App, game: &Game, x: u16, y: u16, hits: 
     }
 }
 
+/// The game's latest message, while it is fresh; a move taken back wipes it.
+pub fn message(game: &Game) -> Option<&str> {
+    game.message(MESSAGE_TTL).filter(|m| !m.is_empty())
+}
+
 /// Under the pad: the latest message, or else what the finder found, in
 /// `area`, ending in "…" when there is more than fits.
 fn draw_message(frame: &mut Frame, app: &App, game: &Game, area: Rect) {
@@ -1273,7 +1414,7 @@ fn draw_message(frame: &mut Frame, app: &App, game: &Game, area: Rect) {
         .tutor
         .as_ref()
         .is_some_and(|t| t.stage == TutorStage::ShowMe);
-    let (text, colour) = match (game.message(MESSAGE_TTL), app.finder) {
+    let (text, colour) = match (message(game), app.finder) {
         (Some(msg), _) => (msg.to_string(), PEN),
         (None, Finder::On(d)) if !game.paused && !showing_step => {
             let noted = game.notes.iter().filter(|&&m| m & (1 << d) != 0).count();
@@ -1282,7 +1423,7 @@ fn draw_message(frame: &mut Frame, app: &App, game: &Game, area: Rect) {
                 1 => format!("{d} is in your notes in 1 cell"),
                 n => format!("{d} is in your notes in {n} cells"),
             };
-            (text, ACCENT)
+            (text, LIT)
         }
         _ => return,
     };
@@ -1303,7 +1444,7 @@ fn draw_message(frame: &mut Frame, app: &App, game: &Game, area: Rect) {
 /// under them the ones for the game around it.
 fn draw_buttons(frame: &mut Frame, app: &App, game: &Game, x: u16, y: u16, hits: &mut Vec<Hit>) {
     let notes = (game.notes_mode && !game.completed).then_some(PEN);
-    let find = (app.finder != Finder::Off).then_some(ACCENT);
+    let find = (app.finder != Finder::Off).then_some(LIT);
     let board = Action::Board;
     let specs = [
         ("Notes", "n", notes, board(BoardAction::ToggleNotes)),
@@ -1354,6 +1495,9 @@ fn footer_keys(app: &App, game: &Game) -> &'static [(&'static str, &'static str)
             ("?", "help"),
             ("q", "quit"),
         ];
+    }
+    if game.paused {
+        return &[("p", "resume"), ("?", "help"), ("q", "quit")];
     }
     if app.finder == Finder::Asking {
         return &[
@@ -1466,7 +1610,6 @@ fn draw_game(
             notes_mode: game.notes_mode,
             step,
             stage: EXAMPLE_STAGES - 1,
-            frame: GRID_BOX,
         };
         tutor::draw_focus_board(frame, ox, oy, labels_y, &view);
     } else {
@@ -1480,7 +1623,9 @@ fn draw_game(
 
     let panel_x = panel.x;
     let under_pad = oy + PANEL_TOP_H;
-    if !matches!(&app.tutor, Some(t) if matches!(t.stage, TutorStage::Explain { .. })) {
+    // Paused, the pad and the buttons go with the cells: nothing there can
+    // be used.
+    if !game.paused {
         draw_pad_title(frame, app, game, panel_x, oy);
         draw_numpad(frame, app, game, panel_x, oy + PAD_TITLE_H, hits);
         let y = under_pad - PANEL_GROUP_GAP;
@@ -1509,7 +1654,9 @@ fn draw_game(
             }
         }
         None => {
-            draw_buttons(frame, app, game, panel_x, under_pad, hits);
+            if !game.paused {
+                draw_buttons(frame, app, game, panel_x, under_pad, hits);
+            }
             None
         }
     };
@@ -1581,7 +1728,7 @@ fn draw_explain(
 ) -> Option<Rect> {
     let t = example.step.technique;
     let pane = lesson_pane(area);
-    let steps = tutor::steps_view(t, library, tutor::text_w(pane.width))?;
+    let steps = tutor::steps_view(t, stage, library, tutor::text_w(pane.width))?;
     let keys: &[tutor::Key] = if library {
         &tutor::LIBRARY_KEYS
     } else {
@@ -1599,11 +1746,16 @@ fn draw_explain(
         notes_mode: false,
         step: &example.step,
         stage,
-        frame: VIOLET,
     };
     tutor::draw_focus_board(frame, ox, oy, labels_y, &view);
+    // In place of your game, it says what it is on its bottom edge too,
+    // where nothing else goes. The library has no game to take it for.
+    if !library {
+        let tag = Rect::new(ox + (BOARD_W - 9) / 2, oy + BOARD_H - 1, 9, 1);
+        frame.render_widget(Line::styled(" EXAMPLE ", badge(GRID_BOX)), tag);
+    }
     let keys = tutor::lesson_keys(keys, steps.scrolls());
-    tutor::draw_lesson(frame, pane, t, &steps, (stage, scroll), &keys, hits);
+    tutor::draw_lesson(frame, pane, t, &steps, scroll, &keys, hits);
     let pairs: Vec<(&str, &str)> = keys.iter().map(|k| (k.key, k.what)).collect();
     draw_footer(frame, area, pane, &pairs);
     steps.scrolls().then_some(pane)
@@ -1972,7 +2124,7 @@ mod tests {
         for (t, scrolls) in [(Technique::BugPlusN, true), (Technique::NakedPair, false)] {
             for library in [false, true] {
                 let width = tutor::text_w(lesson_pane(area).width);
-                let view = tutor::steps_view(t, library, width).unwrap();
+                let view = tutor::steps_view(t, 0, library, width).unwrap();
                 assert_eq!(view.scrolls(), scrolls, "{t:?} in the library: {library}");
                 let lesson = || {
                     if library {
@@ -2105,7 +2257,11 @@ mod tests {
         for want in [
             "1-9          fill, or note in notes mode",
             "F            note every digit that fits",
-            "f, then 1-9  find a digit; f again stops",
+            "f, then 1-9  light a digit; f again stops",
+            "Enter        light the digit you are on",
+            "a placed digit lights it",
+            "Enter        try it myself, from there",
+            "b            explain it again",
             "Tab          next empty cell",
             "t            name a strategy",
             "t again      explain it on an example",
@@ -2176,7 +2332,9 @@ mod tests {
         for (menu, app) in [("title", title), ("picker", picker)] {
             let (lines, _) = draw(&app, MIN_W, MIN_H);
             for d in Difficulty::ALL {
-                let name = format!("{}. {}", d.index() + 1, d.name());
+                let on = d.index() + 1;
+                let bars = "┃".repeat(on) + &"│".repeat(5 - on);
+                let name = format!("{on}. {bars} {}", d.name());
                 let row = lines.iter().find(|l| l.contains(&name));
                 let row = row.unwrap_or_else(|| panic!("{menu}: no {name}"));
                 assert!(row.contains(d.blurb()), "{menu}: {row}");
@@ -2245,8 +2403,8 @@ mod tests {
         let five = &buf[(x + 3, y + 1)];
         let six = &buf[(x + 5, y + 1)];
         assert_eq!((five.symbol(), six.symbol()), ("5", "6"));
-        assert_eq!(five.fg, ACCENT);
-        assert_eq!(six.fg, NOTE);
+        assert_eq!(five.fg, LIT);
+        assert_eq!(six.fg, NOTE_FEW, "two notes only");
     }
 
     #[test]
@@ -2329,17 +2487,153 @@ mod tests {
             &buf[(x + CELL_W / 2, y + CELL_H / 2)]
         };
         // Row 0 is 5 3 _ _ 7 _ _ _ _.
-        assert_eq!((digit(0, 0).fg, digit(0, 0).bg), (INK, SAME_BG));
-        assert_eq!((digit(0, 1).fg, digit(0, 1).bg), (NOTE, SURFACE));
+        // The 5 keeps its ground and gets a frame; the 3 steps back.
+        assert_eq!((digit(0, 0).fg, digit(0, 0).bg), (INK, SURFACE));
+        let (x, y) = at(0, 0);
+        for edge in [(x - 1, y), (x + CELL_W, y), (x, y + CELL_H)] {
+            assert_eq!(buf[edge].fg, LIT, "{edge:?}");
+        }
+        assert_eq!((digit(0, 1).fg, digit(0, 1).bg), (FAINT, SURFACE));
         let (x, y) = at(0, 3);
-        assert_eq!(buf[(x, y)].bg, PAT_BG);
-        assert_eq!(buf[(x + 3, y + 1)].fg, ACCENT, "the 5");
+        assert_eq!(buf[(x, y)].bg, LIT_BG);
+        assert_eq!(buf[(x + 3, y + 1)].fg, LIT, "the 5");
         assert_eq!(buf[(x + 5, y + 1)].fg, NOTE, "the 6");
         // An empty cell where a 5 could go says nothing: only your notes do.
         let (x, y) = at(0, 2);
         assert_eq!(buf[(x, y)].bg, SURFACE);
         let lines = text(&draw(&app, W, 50).0);
         assert!(lines.contains("5 is in your notes in 1"), "{lines}");
+    }
+
+    /// WCAG 2 contrast ratio of two colors.
+    fn contrast(a: Color, b: Color) -> f32 {
+        let lum = |c: Color| {
+            let Color::Rgb(r, g, b) = c else {
+                panic!("{c:?}")
+            };
+            let lin = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.040_45 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        };
+        let (a, b) = (lum(a), lum(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_reads_on_what_is_behind_it() {
+        for ink in [NOTE, NOTE_THREE, NOTE_FEW, LIT, INK, PEN] {
+            assert!(contrast(ink, CROSS_BG) >= 4.5, "{ink:?} on the cross");
+        }
+        for ink in [NOTE, LIT] {
+            assert!(contrast(ink, LIT_BG) >= 4.5, "{ink:?} in the light");
+        }
+        for ink in [BRIGHT, PENCIL_NOTE, PEN_SEL] {
+            assert!(contrast(ink, PENCIL_BG) >= 4.5, "{ink:?} in notes mode");
+        }
+        for ground in [BG, SURFACE, BOX_BG, POPUP_BG] {
+            assert!(contrast(MUTED, ground) >= 4.5, "{ground:?}");
+        }
+        assert!(contrast(BRIGHT, SEL_BG) >= 4.5);
+        assert!(contrast(RED, ERR_BG) >= 4.5);
+        // What steps back is still there to read.
+        for ground in [SURFACE, BOX_BG] {
+            assert!(contrast(FAINT, ground) >= 3.0, "{ground:?}");
+            assert!(contrast(DIM, ground) >= 2.8, "{ground:?}");
+        }
+    }
+
+    #[test]
+    fn sparse_cells_have_brighter_notes_and_given_digits_are_heavier() {
+        let mut app = app_with_game();
+        let game = app.game.as_mut().unwrap();
+        // Row 0 is 5 3 _ _ 7 _ _ _ _; the 4 in its third cell is yours.
+        game.enter_digit(4);
+        game.notes[3] = 1 << 1 | 1 << 2;
+        game.notes[5] = 1 << 1 | 1 << 2 | 1 << 3;
+        game.notes[6] = 0b1111 << 1;
+        game.set_selected(8, 0);
+        game.unpin();
+        let buf = screen(&app, W, 50);
+        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let one = |col| {
+            let (x, y) = cell_screen(ox, oy, 0, col);
+            buf[slot(x, y, 1)].fg
+        };
+        assert_eq!([one(3), one(5), one(6)], [NOTE_FEW, NOTE_THREE, NOTE]);
+        let heavy = |col| {
+            let (x, y) = cell_screen(ox, oy, 0, col);
+            let cell = &buf[(x + CELL_W / 2, y + CELL_H / 2)];
+            cell.modifier.contains(Modifier::BOLD)
+        };
+        assert!(heavy(0), "given");
+        assert!(!heavy(2), "yours");
+        // The boxes alternate: the first is darker than the second.
+        let ground = |col| buf[cell_screen(ox, oy, 2, col)].bg;
+        assert_eq!((ground(3), ground(6)), (BOX_BG, SURFACE));
+    }
+
+    #[test]
+    fn a_digit_with_all_nine_in_fades() {
+        let mut app = app_with_game();
+        let game = app.game.as_mut().unwrap();
+        for i in (0..CELLS).filter(|&i| game.solution[i] == 5) {
+            game.values[i] = 5;
+        }
+        game.set_selected(0, 2);
+        game.unpin();
+        let (ox, oy) = board_origin(Rect::new(0, 0, W, 50));
+        let (x, y) = cell_screen(ox, oy, 0, 0);
+        let at = (x + CELL_W / 2, y + CELL_H / 2);
+        assert_eq!(screen(&app, W, 50)[at].fg, FAINT);
+        app.game.as_mut().unwrap().set_selected(0, 0);
+        assert_eq!(screen(&app, W, 50)[at].fg, BRIGHT, "but not under you");
+    }
+
+    #[test]
+    fn a_pause_hides_the_pad_and_the_buttons() {
+        let mut app = app_with_game();
+        let pad = |app: &App| text(&draw(app, W, 50).0).contains("╭─────╮  ╭─────╮");
+        assert!(pad(&app));
+        app.pause();
+        assert!(!pad(&app));
+        let screen = text(&draw(&app, W, 50).0);
+        assert!(!screen.contains("Undo u"), "{screen}");
+        assert!(screen.contains("p resume"), "{screen}");
+    }
+
+    #[test]
+    fn a_new_best_says_what_it_beat() {
+        let mut app = app_with_game();
+        app.new_best = true;
+        app.overlays.push(Overlay::Won);
+        assert!(text(&draw(&app, W, 50).0).contains("★ New best time! ★"));
+        app.previous_best = Some(Duration::from_secs(10 * 3600 + 59));
+        let screen = text(&draw(&app, MIN_W, MIN_H).0);
+        assert!(screen.contains("★ New best time! (was 10:00:59) ★"));
+    }
+
+    #[test]
+    fn stats_leave_out_what_isn_t_there_yet() {
+        let mut app = App::new(Store::none());
+        app.stats
+            .record(Difficulty::Hard, Duration::from_secs(600), 1);
+        app.overlays.push(Overlay::Stats);
+        let (lines, _) = draw(&app, MIN_W, MIN_H);
+        let row = |name: &str| {
+            let row = lines.iter().find(|l| l.contains(name)).unwrap();
+            let figures = row.split(name).nth(1).unwrap().replace('│', "");
+            figures.split_whitespace().map(String::from).collect()
+        };
+        let easy: Vec<String> = row("Easy");
+        let hard: Vec<String> = row("Hard");
+        assert_eq!(easy, ["0"]);
+        assert_eq!(hard, ["1", "0", "0"], "solved with help: streaks, no times");
     }
 
     #[test]
@@ -2572,6 +2866,11 @@ mod tests {
             app.finder = finder;
             show(format!("finder {name}"), app);
         }
+        show("tutor try it".into(), {
+            let mut app = tutor::tests::app_explaining(Technique::XWing, 0);
+            app.apply(Action::TutorTryIt);
+            app
+        });
         for (presses, name) in [
             (1, "try first"),
             (2, "nudge"),
@@ -2710,7 +3009,7 @@ mod tests {
             all = fnv(&h.to_le_bytes(), all);
         });
         assert_eq!(
-            all, 0x5a91_aa1e_8b02_1af1,
+            all, 0x2d29_b768_8b7b_71ee,
             "a drawn frame changed; per screen:\n{report}"
         );
     }
