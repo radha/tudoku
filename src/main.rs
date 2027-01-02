@@ -412,7 +412,7 @@ impl Shown {
         }
         Shown {
             secs: g.running().then(|| g.elapsed().as_secs()),
-            message: g.message(ui::MESSAGE_TTL).is_some(),
+            message: ui::message(g).is_some(),
         }
     }
 }
@@ -439,7 +439,7 @@ fn next_wake(app: &App) -> Duration {
             let into = Duration::from_nanos(u64::from(g.elapsed().subsec_nanos()));
             wait = wait.min(Duration::from_secs(1) - into + Duration::from_millis(1));
         }
-        if g.message(ui::MESSAGE_TTL).is_some()
+        if ui::message(g).is_some()
             && let Some((_, at)) = &g.status
         {
             wait =

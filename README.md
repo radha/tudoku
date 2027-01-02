@@ -72,12 +72,15 @@ SINGLE"), so you can still find it yourself. The board stays in play
 while the nudge is up.
 
 - `t` again explains the strategy in a few plain steps, beside a worked
-  example on a sample board (violet frame, EXAMPLE in the header, so it
-  never reads as your game). `←` `→` (or `h` `l`) step through it: what's
-  involved, then the links, then the result.
+  example on a sample board (marked EXAMPLE, so it never reads as your
+  game). `←` `→` (or `h` `l`) go through it a stage at a time, each with
+  its own steps: what's involved, then the links, then the result.
+- `Enter` there goes back to your own board to try it yourself, with the
+  strategy's name still up. `b` explains it again.
 - `t` once more shows the step on your board: why it holds, and which
   digit it places or which candidates it removes, by cell name (`r3c4` is
-  row 3, column 4).
+  row 3, column 4). The names take the colors their cells have on the
+  board, and those rows' and columns' numbers light up.
 - `a` does it for you: it places the digit, or clears those candidates
   from your notes.
 - `Esc` closes the tutor. The next `t` starts afresh from the board as it
@@ -139,12 +142,14 @@ doesn't touch your saved game, your best times or the 🎓 counter.
 | 1-9                            | fill cell (or pencil mark in notes mode)  |
 | n                              | toggle pencil-mark mode                   |
 | F (capital f)                  | note every digit that still fits          |
-| f, then 1-9                    | find a digit; `f` again stops             |
+| f, then 1-9                    | light a digit; `f` again stops            |
+| Enter / Space                  | light the digit you are on, or stop       |
 | 0 / x / e / Backspace / Delete | erase cell                                |
 | u / Ctrl+Z                     | undo                                      |
 | r / Ctrl+R / Ctrl+Y            | redo                                      |
 | t                              | tutor: names it, explains it, shows it    |
 | a                              | tutor: do it for me                       |
+| Enter, b                       | tutor: try it myself; explain it again    |
 | N (capital n)                  | new puzzle, same difficulty               |
 | R (capital r)                  | clear the board back to its givens        |
 | d                              | difficulty picker                         |
@@ -162,7 +167,8 @@ On the title screen: `c` or `Enter` continues a saved game; `1-5`,
 
 ### Mouse
 
-Cells to select, the number pad to fill, the action buttons (Notes, Find,
+Click a placed digit to light it, and again, or a cell that has faded, to
+stop. Cells to select, the number pad to fill, the action buttons (Notes, Find,
 Undo, Redo, Erase, Tutor, Pause, Help, New, Level), the keys in the tutor's
 pane and the buttons in popups are all clickable; filling every note
 (outside the tutor's pane), starting over and the title screen are
@@ -176,8 +182,13 @@ Esc.
   pad turn amber while digits go in as notes
 - One key to note every digit that still fits, as one undo step. It's free:
   it costs neither the best time nor the streak
-- A finder that lights up one digit on the board and in your notes, showing
-  only what is already there
+- A light for one digit: its copies get a frame, the cells it could go in
+  by your notes fill, and the rest fades. It shows only what is already
+  there
+- Patterns made easier to see: brighter notes in the sparest cells, boxes
+  in alternating tones, and digits that fade once all nine are in
+- One job per color, the same as in Gridsage: cyan is the tutor, blue is
+  where you are and what you're looking for, amber is what you put in
 - A tutor that names the next strategy, shows it on your board and can
   apply it, with a 🎓 counter of how often you asked
 - Mistake highlighting, remaining-digit counters, progress bar, timer

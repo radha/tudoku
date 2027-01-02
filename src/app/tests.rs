@@ -1610,10 +1610,11 @@ fn a_before_show_me_says_why_nothing_happened() {
     assert!(app.tutor.is_some(), "still open");
 }
 
-/// `t`'s steps, numbered and wrapped as the lesson pane shows them on
-/// the screen `render` draws.
+/// The steps of `t`'s first stage, numbered and wrapped as the lesson pane
+/// shows them on the screen `render` draws.
 fn lesson_lines(t: Technique) -> Vec<Vec<String>> {
-    let steps = crate::tutor::lessons::lesson(t).steps();
+    let lesson = crate::tutor::lessons::lesson(t);
+    let steps = lesson.steps()[lesson.stage_steps(0)].to_vec();
     let numbered = steps
         .iter()
         .enumerate()
@@ -1622,7 +1623,8 @@ fn lesson_lines(t: Technique) -> Vec<Vec<String>> {
     numbered.map(|s| ui::tutor::wrap(&s, width)).collect()
 }
 
-/// The technique whose lesson runs longest, well past the pane.
+/// The technique whose lesson has the longest first stage, well past the
+/// pane.
 fn longest_lesson() -> Technique {
     let rows = |t: Technique| -> usize { lesson_lines(t).iter().map(|l| l.len() + 1).sum() };
     let t = Technique::ALL
@@ -2035,4 +2037,136 @@ fn tab_and_shift_tab_go_round_the_empty_cells() {
     assert_eq!(board(&app).values[next], 0);
     key(&mut app, KeyCode::BackTab);
     assert_eq!(board(&app).selected, at);
+}
+
+#[test]
+fn a_click_on_a_placed_digit_lights_it_and_one_out_of_the_light_stops() {
+    let mut app = app_with_game(Difficulty::Easy);
+    let g = app.game.as_mut().unwrap();
+    let five = (0..CELLS).find(|&i| g.values[i] == 5).unwrap();
+    let three = (0..CELLS).find(|&i| g.values[i] == 3).unwrap();
+    let mut open = (0..CELLS).filter(|&i| g.values[i] == 0);
+    let [could, cannot, bare] = [(); 3].map(|()| open.next().unwrap());
+    g.notes[could] = 1 << 5 | 1 << 2;
+    g.notes[cannot] = 1 << 2 | 1 << 3;
+    let click = |app: &mut App, i: usize| {
+        app.apply(Action::Board(BoardAction::Select(i / 9, i % 9)));
+    };
+    click(&mut app, five);
+    assert_eq!(app.finder, Finder::On(5));
+    click(&mut app, could);
+    assert_eq!(app.finder, Finder::On(5), "in the light");
+    click(&mut app, bare);
+    assert_eq!(app.finder, Finder::On(5), "a bare cell rules nothing out");
+    click(&mut app, cannot);
+    assert_eq!(app.finder, Finder::Off, "out of it");
+    assert_eq!(board(&app).selected_idx(), cannot, "and still selected");
+    assert_eq!(board(&app).highlight(), 0, "with nothing left lit");
+    click(&mut app, five);
+    click(&mut app, three);
+    assert_eq!(app.finder, Finder::On(3), "another digit takes over");
+    click(&mut app, three);
+    assert_eq!(app.finder, Finder::Off, "the same one again");
+    // Enter does what a click does, without the mouse; arrows never do.
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.finder, Finder::On(3));
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.finder, Finder::Off);
+}
+
+#[test]
+fn a_wrong_or_replaced_digit_is_not_one_to_look_for() {
+    let mut app = app_with_game(Difficulty::Easy);
+    let i = board(&app).selected_idx();
+    let right = board(&app).solution[i];
+    let digit = |d: u8| KeyCode::Char(char::from(b'0' + d));
+    key(&mut app, digit(right % 9 + 1));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.finder, Finder::Off, "there to be changed");
+    key(&mut app, digit(right));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.finder, Finder::On(right));
+    key(&mut app, KeyCode::Char('e'));
+    assert_eq!(app.finder, Finder::Off, "it has gone from its cell");
+}
+
+#[test]
+fn a_digit_with_all_nine_in_goes_out_and_enters_nothing() {
+    let mut app = app_with_game(Difficulty::Easy);
+    app.finder = Finder::On(5);
+    let cells: Vec<usize> = (0..CELLS)
+        .filter(|&i| board(&app).solution[i] == 5 && board(&app).values[i] == 0)
+        .collect();
+    for i in cells {
+        assert_eq!(app.finder, Finder::On(5));
+        app.game.as_mut().unwrap().set_selected(i / 9, i % 9);
+        key(&mut app, KeyCode::Char('5'));
+    }
+    assert_eq!(app.finder, Finder::Off, "nowhere left to look");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.finder, Finder::Off, "nor is it lit again");
+    key(&mut app, KeyCode::Tab);
+    let (values, mistakes) = (board(&app).values, board(&app).mistakes);
+    key(&mut app, KeyCode::Char('5'));
+    assert_eq!(board(&app).values, values, "a slip costs nothing");
+    assert_eq!(board(&app).mistakes, mistakes);
+    assert_eq!(ui::message(board(&app)), Some("All nine 5s are in"));
+}
+
+#[test]
+fn undo_takes_down_what_the_last_move_said() {
+    let mut app = app_with_game(Difficulty::Easy);
+    key(&mut app, KeyCode::Char('F'));
+    assert!(ui::message(board(&app)).is_some());
+    key(&mut app, KeyCode::Char('u'));
+    assert_eq!(ui::message(board(&app)), None);
+    key(&mut app, KeyCode::Char('u'));
+    assert!(ui::message(board(&app)).is_some(), "nothing to undo");
+    key(&mut app, KeyCode::Char('r'));
+    assert_eq!(ui::message(board(&app)), None);
+}
+
+#[test]
+fn trying_it_yourself_goes_between_the_example_and_show_me_for_free() {
+    let mut app = app_with_game(Difficulty::Easy);
+    open_tutor(&mut app);
+    let used = board(&app).tutor_used;
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        stage(&app),
+        Some(TutorStage::Nudge),
+        "only from the example"
+    );
+    key(&mut app, KeyCode::Char('t'));
+    key(&mut app, KeyCode::Right);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(stage(&app), Some(TutorStage::TryIt));
+    // The board is in play again.
+    let at = board(&app).selected;
+    key(&mut app, KeyCode::Down);
+    assert_ne!(board(&app).selected, at);
+    key(&mut app, KeyCode::Char('b'));
+    assert_eq!(stage(&app), Some(TutorStage::Explain { stage: 0 }));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('t'));
+    assert_eq!(stage(&app), Some(TutorStage::ShowMe));
+    key(&mut app, KeyCode::Char('b'));
+    assert_eq!(stage(&app), Some(TutorStage::Explain { stage: 0 }));
+    assert_eq!(board(&app).tutor_used, used, "one asking, one count");
+    // Finding it closes the tutor.
+    key(&mut app, KeyCode::Enter);
+    let (cell, d) = placement(&app);
+    app.game.as_mut().unwrap().set_selected(cell / 9, cell % 9);
+    key(&mut app, KeyCode::Char(char::from(b'0' + d)));
+    assert_eq!(app.tutor, None);
+}
+
+#[test]
+fn a_solve_remembers_the_best_it_was_up_against() {
+    let mut app = app_with_game(Difficulty::Easy);
+    let best = Duration::from_secs(3600);
+    app.stats.record(Difficulty::Easy, best, 0);
+    solve(&mut app);
+    assert!(app.new_best);
+    assert_eq!(app.previous_best, Some(best));
 }

@@ -85,10 +85,13 @@ pub enum BoardAction {
     FillNotes,
     /// Start the finder, or put it away.
     Find,
+    /// Light the digit under the cursor, as a click on it does.
+    Light,
 }
 
-/// The finder: one digit picked out across the board, wherever you go.
-/// It shows only what is on the board and in your notes.
+/// The finder: one digit lit across the board, wherever you go. `f` and a
+/// digit lights it, and so does a click on a placed one. It shows only
+/// what is on the board and in your notes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Finder {
     Off,
@@ -125,6 +128,11 @@ pub enum Action {
     Close,
     /// Open the tutor, or take it one stage deeper.
     Tutor,
+    /// From the worked example back to your own board, the strategy's name
+    /// still up, to look for the step yourself.
+    TutorTryIt,
+    /// Back to the worked example, from trying the step or being shown it.
+    TutorExplain,
     /// Let the tutor do what it advises.
     TutorApply,
     CloseTutor,
@@ -173,6 +181,8 @@ pub enum TutorStage {
     /// The strategy in plain steps, and a worked example on a sample
     /// board, at one of its `EXAMPLE_STAGES`.
     Explain { stage: u8 },
+    /// The strategy's name again, beside your own board, while you try it.
+    TryIt,
     /// The step itself, on your own board.
     ShowMe,
 }
@@ -236,6 +246,8 @@ pub struct App {
     pub stats: Stats,
     /// The last solve set a new best time.
     pub new_best: bool,
+    /// The best time the last solve was up against.
+    pub previous_best: Option<Duration>,
     /// The tutor's pane, while it is open.
     pub tutor: Option<Tutor>,
     pub finder: Finder,
@@ -342,6 +354,7 @@ impl App {
             resume,
             stats: store.load_stats().ok().flatten().unwrap_or_default(),
             new_best: false,
+            previous_best: None,
             tutor: None,
             finder: Finder::Off,
             library: None,
@@ -453,7 +466,7 @@ impl App {
     /// Keys for the base screen, when no overlay is open.
     fn base_key(&self, code: KeyCode) -> Option<Action> {
         use BoardAction::{
-            Digit, Erase, FillNotes, Find, Move, NextEmpty, Redo, ToggleNotes, Undo,
+            Digit, Erase, FillNotes, Find, Light, Move, NextEmpty, Redo, ToggleNotes, Undo,
         };
         use KeyCode::{BackTab, Backspace, Char, Delete, Enter, Esc, F, Tab};
 
@@ -506,6 +519,9 @@ impl App {
             Char('R') => Action::Restart,
             Char('t') => Action::Tutor,
             Char('a') if self.tutor.is_some() => Action::TutorApply,
+            Char('b') if self.tutor.is_some() => Action::TutorExplain,
+            Enter if explaining => Action::TutorTryIt,
+            Enter | Char(' ') => Action::Board(Light),
             Esc if self.finder == Finder::Asking => Action::Board(Find),
             Esc if self.tutor.is_some() => Action::CloseTutor,
             Esc if self.finder != Finder::Off => Action::Board(Find),
@@ -561,6 +577,8 @@ impl App {
             Action::Pause => self.pause(),
             Action::Close => self.close_top(),
             Action::Tutor => self.ask_tutor(),
+            Action::TutorTryIt => self.try_it(),
+            Action::TutorExplain => self.explain_again(),
             Action::TutorApply => self.apply_tutor(),
             Action::CloseTutor => self.tutor = None,
             Action::ExampleStep(delta) => self.step_example(delta),
@@ -598,7 +616,7 @@ impl App {
     fn steps_view(&self) -> Option<StepsView> {
         let width = ui::tutor::text_w(ui::lesson_pane_w(self.width));
         self.lesson_shown()
-            .and_then(|(t, _)| ui::tutor::steps_view(t, self.library.is_some(), width))
+            .and_then(|(t, stage)| ui::tutor::steps_view(t, stage, self.library.is_some(), width))
     }
 
     /// The step the tutor shows, as its pane lays it out.
@@ -640,17 +658,18 @@ impl App {
         }
     }
 
-    /// After an action: a lesson new on screen starts at the top, and a
-    /// new stage of the same one brings its steps into view. Anything else,
-    /// such as a popup opening or closing over it, keeps the place.
+    /// After an action: a lesson or a stage of it new on screen starts at
+    /// the top. Anything else, such as a popup opening or closing over it,
+    /// keeps the place.
     fn follow_lesson(&mut self, before: Option<(Technique, u8)>) {
         let Some((t, stage)) = self.lesson_shown() else {
             return;
         };
         match before {
             Some((was, was_at)) if was == t => {
-                if let Some(view) = self.steps_view().filter(|_| was_at != stage) {
-                    self.lesson_scroll = view.stage_scroll(stage, self.lesson_scroll);
+                // Each stage shows its own steps, from the top.
+                if was_at != stage {
+                    self.lesson_scroll = 0;
                 }
             }
             _ => self.lesson_scroll = 0,
@@ -848,7 +867,11 @@ impl App {
         self.finder = Finder::Off;
         let Some(game) = &self.game else { return };
         let (level, time, helped) = (game.difficulty, game.elapsed(), game.tutor_used);
-        let (new_best, stats_saved) = self.update_stats(|stats| stats.record(level, time, helped));
+        let ((previous, new_best), stats_saved) = self.update_stats(|stats| {
+            let previous = stats.level(level).best();
+            (previous, stats.record(level, time, helped))
+        });
+        self.previous_best = previous;
         self.new_best = new_best;
         // Clear the save even if the stats can't be written: a solved
         // puzzle must never come back as "Continue".
@@ -912,6 +935,7 @@ impl App {
         let showing_step = self.showing_step();
         let Some(g) = &mut self.game else { return };
         let was_done = g.completed;
+        let was = g.values[g.selected_idx()];
         // Whether the game changed, so there's something to save.
         let edit = match action {
             BoardAction::Move(dr, dc) => {
@@ -920,11 +944,21 @@ impl App {
             }
             BoardAction::Select(r, c) => {
                 g.click(r, c);
-                // A digit on the board answers the finder as well as a key.
-                let v = g.values[g.selected_idx()];
-                if self.finder == Finder::Asking && v != 0 {
-                    self.finder = Finder::On(v);
+                if !showing_step && g.running() {
+                    self.finder = light(g, self.finder);
                 }
+                false
+            }
+            BoardAction::Light => {
+                if !showing_step && g.running() {
+                    self.finder = light(g, self.finder);
+                }
+                false
+            }
+            // All nine are in: it could only be a mistake or a useless note,
+            // and there is nowhere left to look for it.
+            BoardAction::Digit(d) if g.running() && all_in(g, d) => {
+                g.say(&format!("All nine {d}s are in"));
                 false
             }
             BoardAction::Digit(d) if self.finder == Finder::Asking => {
@@ -934,8 +968,18 @@ impl App {
             BoardAction::Digit(d) => g.enter_digit(d),
             BoardAction::Erase => g.erase(),
             BoardAction::ToggleNotes => g.toggle_notes_mode(),
-            BoardAction::Undo => g.undo(),
-            BoardAction::Redo => g.redo(),
+            BoardAction::Undo | BoardAction::Redo => {
+                let stepped = if action == BoardAction::Undo {
+                    g.undo()
+                } else {
+                    g.redo()
+                };
+                // What the last move said is no longer so.
+                if stepped {
+                    g.say("");
+                }
+                stepped
+            }
             BoardAction::NextEmpty { back } => {
                 g.select_empty(back);
                 false
@@ -954,6 +998,11 @@ impl App {
                 false
             }
         };
+        // The digit lit from this cell has gone from it: a new one was wanted
+        // here, not a look at the old.
+        if edit && was != 0 && self.finder == Finder::On(was) && g.values[g.selected_idx()] != was {
+            self.finder = Finder::Off;
+        }
         let solved = g.completed && !was_done;
         // Save before the tutor re-checks: that runs the solver, and the
         // edit must not be lost if it fails.
@@ -964,6 +1013,39 @@ impl App {
         }
         if edit {
             self.drop_stale_tutor();
+            self.release_finished();
+        }
+    }
+
+    /// Put out a lit digit once all nine are in: there is nowhere left to
+    /// look for it.
+    fn release_finished(&mut self) {
+        if let (Finder::On(d), Some(g)) = (self.finder, &self.game)
+            && all_in(g, d)
+        {
+            self.finder = Finder::Off;
+        }
+    }
+
+    /// Enter on the worked example: your board again, with the strategy's
+    /// name beside it, to find the step yourself. It costs nothing more.
+    fn try_it(&mut self) {
+        if let Some(t) = &mut self.tutor
+            && self.overlays.is_empty()
+            && matches!(t.stage, TutorStage::Explain { .. })
+        {
+            t.stage = TutorStage::TryIt;
+        }
+    }
+
+    /// `b`: the worked example again, from its first stage.
+    fn explain_again(&mut self) {
+        if let Some(t) = &mut self.tutor
+            && self.overlays.is_empty()
+            && matches!(t.stage, TutorStage::TryIt | TutorStage::ShowMe)
+            && rules::has_example(&t.advice)
+        {
+            t.stage = TutorStage::Explain { stage: 0 };
         }
     }
 
@@ -1104,6 +1186,7 @@ impl App {
         }
         let done = g.completed;
         self.tutor = None;
+        self.release_finished();
         if done {
             self.finish();
         } else {
@@ -1190,6 +1273,37 @@ impl App {
             self.pause();
         }
     }
+}
+
+/// Whether all nine of `d` are on the board, rightly: a wrong copy doesn't
+/// count.
+fn all_in(game: &Game, d: u8) -> bool {
+    game.remaining()[usize::from(d)] == 0
+}
+
+/// The finder after a click on the selected cell, or Enter there. A placed
+/// digit lights, and puts itself out again; a cell in the light keeps it,
+/// to work there; one that steps back from it puts it out. A cell with no
+/// notes doesn't step back, as nothing in it says where the digit can't go.
+/// A wrong digit isn't one to look for, nor one with all nine in.
+fn light(game: &mut Game, finder: Finder) -> Finder {
+    let i = game.selected_idx();
+    let v = game.values[i];
+    let next = match finder {
+        _ if v != 0 => {
+            if finder == Finder::On(v) || game.cell_error(i) || all_in(game, v) {
+                Finder::Off
+            } else {
+                Finder::On(v)
+            }
+        }
+        Finder::On(d) if game.notes[i] != 0 && game.notes[i] & (1 << d) == 0 => Finder::Off,
+        _ => finder,
+    };
+    if finder != Finder::Off && next == Finder::Off {
+        game.unpin();
+    }
+    next
 }
 
 #[cfg(test)]

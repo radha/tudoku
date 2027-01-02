@@ -189,6 +189,12 @@ impl Game {
     /// Select a cell by clicking it. Clicking a placed digit pins its
     /// highlight; arrowing onto one only shows it while you're there, so
     /// digits you pass on the way don't steal the highlight.
+    /// Let go of the digit a click or a key picked out, so only the one under
+    /// the cursor is highlighted.
+    pub fn unpin(&mut self) {
+        self.pinned = 0;
+    }
+
     pub fn click(&mut self, row: usize, col: usize) {
         self.set_selected(row, col);
         let v = self.values[self.selected_idx()];
